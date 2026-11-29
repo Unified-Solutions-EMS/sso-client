@@ -113,7 +113,9 @@ describe('widget: Talk to our team at any time', () => {
 
         const entry = shadow().querySelector<HTMLElement>('.team-entry')!;
         expect(entry.hidden).toBe(false);
-        expect(entry.previousElementSibling!.classList.contains('new-conversation')).toBe(true);
+        // New conversation now sits in the toolbar under the header, always visible (UNI-2086); the menu opens with Talk to our team.
+        expect(shadow().querySelector('.toolbar .new-conversation')).not.toBeNull();
+        expect(entry.previousElementSibling).toBeNull();
         expect(entry.querySelector('.talk-to-team')!.textContent).toBe('Talk to our team');
     });
 

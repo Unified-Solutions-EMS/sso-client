@@ -180,16 +180,49 @@ p + p { margin-top: 0.5em; }
 .icon-btn:hover { background: rgb(var(--ua-bg-muted)); color: rgb(var(--ua-text)); }
 .icon-btn[aria-expanded="true"] { background: rgb(var(--ua-bg-muted)); color: rgb(var(--ua-text)); }
 
-/* Thin bar under the header while a previous thread is open */
+/* Conversations and New conversation: always visible, with their words */
+.toolbar {
+  display: flex; gap: 8px; padding: 8px 12px;
+  border-bottom: 1px solid rgb(var(--ua-border));
+  background: rgb(var(--ua-bg-subtle));
+}
+.tool {
+  position: relative; flex: 1 1 0; min-width: 0;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 32px; padding: 0 10px;
+  border: 1px solid rgb(var(--ua-border-strong)); border-radius: var(--ua-radius);
+  background: rgb(var(--ua-surface)); color: rgb(var(--ua-text));
+  font-size: 13px; font-weight: 500; white-space: nowrap;
+  transition: background-color var(--ua-fast) var(--ua-ease), border-color var(--ua-fast) var(--ua-ease);
+}
+.tool svg { flex: none; color: rgb(var(--ua-text-secondary)); }
+.tool .tool-label { overflow: hidden; text-overflow: ellipsis; }
+.tool:hover:not(:disabled) { background: rgb(var(--ua-bg-muted)); }
+.tool[aria-expanded="true"] { background: rgb(var(--ua-primary-subtle)); border-color: rgb(var(--ua-primary)); }
+.tool .dot {
+  flex: none; width: 8px; height: 8px; border-radius: 9999px;
+  background: rgb(var(--ua-primary)); box-shadow: 0 0 0 2px rgb(var(--ua-surface));
+}
+.tool .dot[hidden] { display: none; }
+@media (pointer: coarse) { .tool { min-height: 40px; } }
+
+/* Thin bar under the toolbar: an earlier conversation, or the one this was started from */
 .reopened {
-  display: flex; align-items: center; gap: 6px;
-  padding: 6px 16px; font-size: 12px;
+  display: flex; flex-direction: column;
   background: rgb(var(--ua-primary-subtle)); color: rgb(var(--ua-text-secondary));
   border-bottom: 1px solid rgb(var(--ua-border));
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .reopened[hidden] { display: none; }
-.reopened svg { flex: none; color: rgb(var(--ua-primary)); }
+.context-line {
+  display: flex; align-items: center; gap: 6px; width: 100%;
+  padding: 6px 16px; font-size: 12px; text-align: left; min-width: 0;
+}
+.context-line + .context-line { border-top: 1px solid rgb(var(--ua-border)); }
+.context-line .context-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.context-line svg { flex: none; color: rgb(var(--ua-primary)); }
+button.context-line { color: rgb(var(--ua-text)); font-weight: 500; }
+button.context-line .context-text { text-decoration: underline; text-underline-offset: 2px; }
+button.context-line:hover { background: rgb(var(--ua-bg-muted) / 0.5); }
 
 /* Everything under the header; the Conversations panel covers it */
 .body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -225,11 +258,22 @@ p + p { margin-top: 0.5em; }
 .sound-switch[aria-checked="true"] .sound-thumb { transform: translateX(12px); }
 .sound-state { min-width: 22px; text-align: left; font-size: 12px; color: rgb(var(--ua-text-muted)); }
 .panel-body { flex: 1; overflow-y: auto; padding: 12px 16px 16px; display: flex; flex-direction: column; gap: 12px; background: rgb(var(--ua-bg-subtle)); }
-.new-conversation { align-self: stretch; }
 .team-entry { display: flex; flex-direction: column; }
 .team-entry[hidden] { display: none; }
 .team-entry .talk-to-team { align-self: stretch; }
 .team-status { font-size: 13px; color: rgb(var(--ua-text-muted)); text-align: center; padding: 6px 8px; }
+.thread-groups { display: flex; flex-direction: column; gap: 14px; }
+.thread-group { display: flex; flex-direction: column; gap: 6px; }
+.thread-group-title { margin: 0; padding-left: 4px; font-size: 12px; font-weight: 600; color: rgb(var(--ua-text-secondary)); }
+.thread-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.thread-meta .tag {
+  display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 9999px;
+  font-size: 11px; font-weight: 600; line-height: 1.5;
+  background: rgb(var(--ua-bg-muted)); color: rgb(var(--ua-text-secondary));
+}
+.thread-meta .tag.new-reply { background: rgb(var(--ua-primary)); color: rgb(var(--ua-on-accent)); }
+.thread-meta .tag.with-team { background: rgb(var(--ua-primary-subtle)); color: rgb(var(--ua-text)); }
+.thread-meta .tag.resolved { background: rgb(var(--ua-success-subtle)); color: rgb(var(--ua-text)); }
 .threads { display: flex; flex-direction: column; border: 1px solid rgb(var(--ua-border)); border-radius: var(--ua-radius-lg); overflow: hidden; background: rgb(var(--ua-surface)); }
 .threads:empty { display: none; }
 .thread {
@@ -520,6 +564,13 @@ a.file-chip:hover, a.file-chip:focus-visible { border-color: rgb(var(--ua-primar
 }
 
 /* Footer */
+/* Above the composer: a closed conversation, or one our team has */
+.composer-note { margin: 0 2px 8px; font-size: 12px; line-height: 1.4; color: rgb(var(--ua-text-secondary)); }
+.composer-note[hidden] { display: none; }
+.composer-note .link.start-new { font-size: inherit; color: rgb(var(--ua-primary)); font-weight: 500; text-decoration: underline; }
+.offer-actions { margin-top: 6px; }
+.turn .offer-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+@media (pointer: coarse) { .offer-actions .btn.sm, .closed-card .btn { min-height: 40px; padding: 0 14px; font-size: 13px; } }
 .footer { border-top: 1px solid rgb(var(--ua-border)); padding: 10px 12px 10px; background: rgb(var(--ua-surface)); }
 .composer {
   display: flex; align-items: flex-end; gap: 6px;

@@ -414,11 +414,14 @@ Auto-discovered via `SsoServiceProvider`; config published as `config/sso.php` +
      started_at, messages}, conversations: [{id, title, last_activity_at, message_count}], suggestions:
      [{label, prompt}], review, notice}`; `GET /assistant/bootstrap?conversation=ID` reopens a previous
      thread and `DELETE /assistant/conversation` ends the current one and answers the same shape with a
-     new empty thread. Every turn carries `conversation_id` (the open thread). A header button (clock,
-     `aria-label` "Conversations") opens an in-drawer panel under the header: **New conversation** on top
-     (the DELETE call, no confirm), then the previous threads (title, "Today" / "Yesterday" / "Oct 28",
-     message count; the current thread is left out) or "No previous conversations yet." Picking one loads
-     it and shows a thin "Reopened: <title>" bar under the header until the next new thread. On an empty
+     new empty thread. Every turn carries `conversation_id` (the open thread). A toolbar under the header
+     holds two labeled buttons, **Conversations** (`.tool.history`, `aria-expanded`) and **New conversation**
+     (`.tool.new-conversation`, the DELETE call, no confirm); the clock icon in the header is gone (UNI-2086,
+     below). Conversations opens an in-drawer panel: the previous threads (title, "Today" / "Yesterday" /
+     "Oct 28", message count; the current thread is left out, grouped by status since UNI-2086) or "No
+     previous conversations yet." Picking one loads it and shows a thin "Earlier conversation: <title>" bar
+     under the toolbar while it is open (it said "Reopened:" until 2026-11-29, which was wrong: opening one
+     only shows it). On an empty
      thread the `suggestions` render as wrap-around pill buttons under the intro bubble, titled "Things I
      can do"; a pill sends its `prompt` as the user's message. **Ideas** in the footer row (hidden when
      SSO sends no suggestions, reads "Hide ideas" while on) toggles the pills at
@@ -573,7 +576,8 @@ Auto-discovered via `SsoServiceProvider`; config published as `config/sso.php` +
      `resources/assistant/tests/widget-support.test.ts`, `widget-support-off.test.ts`.
      **Talk to our team at any time (2026-11-16, James: "chat messages must be able to reach the team").**
      With `support.enabled` and the thread not already with our team, the Conversations panel carries a
-     **Talk to our team** button under New conversation (`.team-entry .talk-to-team`) and the "Things I can do"
+     **Talk to our team** button at its top (`.team-entry .talk-to-team`; under the panel's own New
+     conversation button until UNI-2086 moved that to the toolbar) and the "Things I can do"
      pills always end with a **Talk to our team** pill (`.pill.team`, shown even when SSO sends no other
      suggestions, so Ideas shows too). Choosing either escalates nothing: it appends one local assistant bubble
      "Tell me what you need and I will pass it to our team." (never persisted) and puts the composer in team
@@ -682,6 +686,52 @@ Auto-discovered via `SsoServiceProvider`; config published as `config/sso.php` +
      lands (forever, from an app whose component sends none), a later poll badges again only for a new staff
      reply (`badgeFor`). Tests: `widget-badge-unseen.test.ts`, `widget-badge-unseen-poll.test.ts`,
      `widget-badge-unseen-open.test.ts`.
+     **One problem per conversation (2026-11-29, UNI-2086; SSO, CRM and
+     Unified-Mobile change together under UNI-2086/2088/2089).** People kept one conversation for many
+     unrelated problems because nothing in the drawer showed that separate conversations exist, so our team
+     could not resolve one and have it stay resolved. Widget only; the proxy and the component are unchanged,
+     so no app needs a package bump, and every new key may be absent (an older SSO renders as before).
+     - **Visible controls.** The toolbar above (Conversations + New conversation, readable at 390px and
+       1280px). When a listed conversation other than the open one has `unseen_from_team`, the Conversations
+       button carries a dot (`.dot`, `aria-label` "Conversations, New reply from our team") and, with the
+       drawer closed, the launcher badges (`badgeOtherConversations()`, the existing badge).
+     - **Grouped list.** `ConversationSummary.status` / `unseen_from_team`: groups **Open**
+       (`needs_teammate`), **Earlier** (`assistant`), **Resolved** (`resolved`), each a `section` labelled by
+       its `h3`, empty groups left out; row tags "With our team", "New reply", "Resolved". A summary without
+       `status` goes under Earlier untagged, and when Earlier is the only group its heading is hidden, so an
+       older SSO's list looks as it did.
+     - **Closed conversations.** `support.status === 'resolved' && support.closed === true` adds, at the very
+       end of the thread (after the rating card and "Our team marked this resolved."), "This conversation is
+       resolved." with **Start a new conversation** (the New conversation flow, rating first) and **This isn't
+       fixed yet** (`POST escalate {conversation_id, question: null}`, no `message`; the bootstrap-shaped
+       answer is applied in place), and the line "A new message starts a new conversation." above the
+       composer (`.composer-note`). `closed` absent or false changes nothing. `closed` is never guessed
+       from a status: the CRM's live `conversation.updated` and an automated update's answer carry only the
+       status, so when either turns the open conversation `resolved` the widget reads `GET updates` once
+       (`learnClosed()`) and takes its `support` block, which carries `closed`; a poll's own `support` block
+       is merged whole. An updates answer without `support` (an older SSO) leaves it not closed.
+     - **A turn stored in another conversation.** A turn answer whose `conversation_id` differs from the one
+       sent (rule 1: the open one was closed) re-reads `bootstrap?conversation=<id>` and shows it (it holds
+       the message and the reply), then the feedback card, action event and rating timer as for any reply;
+       if it cannot be read, the reply shows in place. Escalate answers already switch conversations through
+       `applyBootstrap`.
+     - **"Started from".** `conversation.continued_from {id, title}` shows "Started from: {title}" in the bar
+       as a button that opens that conversation.
+     - **While our team has it.** `needs_teammate` puts "Our team has this conversation. For anything else,
+       start a new conversation." above the composer; the link is the New conversation flow without the
+       rating card.
+     - **The offer.** A turn answer with `offer: {kind: 'new_conversation', message}` shows `reply` with
+       **Start a new conversation** (DELETE conversation, apply it, then send `offer.message` there with the
+       files the held message carried plus any still waiting) and **Keep it here** (`POST escalate
+       {conversation_id, question: null}`); one press disables both. Typing anything else sends a normal turn
+       and removes the buttons. No feedback or rating card for an offer turn; any other `kind` is a plain reply.
+     - **Rating answers** may carry `support` (a 4 or 5 marks an Assistant-only conversation resolved, not
+       closed); it is taken and runs `supportChanged()`.
+     The panel's own New conversation button was dropped (the toolbar has it; `widget-team.test.ts` updated
+     for that). Verified headless at 390x844 and 1280x800, light and dark, against a mocked proxy (toolbar,
+     grouped list, closed conversation, the with-our-team line, the offer). Tests:
+     `widget-conversations.test.ts`, `widget-closed-live.test.ts` (the extra updates read also shows in
+     `widget-automated.test.ts`).
      **Automated updates from our team (2026-11-20, UNI-1672, contract `HALLIGAN-CONTRACT.md`; CRM sends, SSO
      relays, Unified Mobile mirrors).** When a fix ships, the CRM posts one message into the person's
      conversation. On the wire it stays a teammate message (`role: 'staff'`, `author` = the sender's name, which

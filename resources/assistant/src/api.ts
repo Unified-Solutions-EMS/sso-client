@@ -80,8 +80,10 @@ export class AssistantApi {
      * "Talk to our team". The answer is the bootstrap shape with the "Handed to
      * our team" line. With `message` SSO first stores it as the administrator's
      * message, with its files, and answers with "Our team has your message".
+     * A null question with no message is "This isn't fixed yet" on a closed
+     * conversation, or "Keep it here" for a message SSO is holding.
      */
-    async escalate(conversationId: number | string | null, question: string, message: string | null = null, attachments: number[] = []): Promise<BootstrapResponse> {
+    async escalate(conversationId: number | string | null, question: string | null, message: string | null = null, attachments: number[] = []): Promise<BootstrapResponse> {
         const body: Record<string, unknown> = { question };
 
         if (conversationId !== null) {

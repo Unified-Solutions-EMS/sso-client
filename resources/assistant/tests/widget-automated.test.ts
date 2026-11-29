@@ -383,7 +383,8 @@ describe('widget: an automated update from our team', () => {
         await flush();
         await flush();
 
-        expect(calls.map((call) => call.key)).toEqual(['updates', 'feedback']);
+        // The answer says resolved without `closed`, so one updates read follows to learn it (UNI-2086).
+        expect(calls.map((call) => call.key)).toEqual(['updates', 'feedback', 'updates']);
         expect(feedbackCalls()).toEqual([{ conversation_id: 7, message_id: 612, helpful: true }]);
         expect(automated().querySelector('.confirm-said')!.textContent).toBe("You said: Yes, it's fixed. Thanks for letting us know.");
         expect(shadow().querySelector('.rating-card')).not.toBeNull();

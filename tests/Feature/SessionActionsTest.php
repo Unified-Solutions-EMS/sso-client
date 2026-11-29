@@ -39,7 +39,7 @@ class SessionActionsTest extends MasterDataTestCase
 
     protected function defineRoutes($router): void
     {
-        Route::middleware([EncryptCookies::class, StartSession::class, EnforceSsoSessionActions::class])->get('/probe', fn () => 'ok');
+        Route::middleware([EncryptCookies::class, StartSession::class, EnforceSsoSessionActions::class])->match(['GET', 'POST'], '/probe', fn () => 'ok');
     }
 
     protected function defineDatabaseMigrations(): void
@@ -53,12 +53,15 @@ class SessionActionsTest extends MasterDataTestCase
         return User::query()->create(['sso_id' => '501', 'email' => 'p@example.test']);
     }
 
-    public function test_a_live_sign_out_instruction_ends_the_session_and_goes_to_sso_logout(): void
+    public function test_a_live_sign_out_instruction_ends_the_session_and_goes_back_through_the_sso_redirect(): void
     {
         $user = $this->probeUser();
         SsoSessionAction::create(['user_id' => $user->id, 'action' => SsoSessionAction::ACTION_FORCE_LOGOUT, 'payload' => ['reason' => 'sso_logout'], 'expires_at' => now()->addMinutes(10)]);
 
-        $this->actingAs($user)->get('/probe')->assertRedirect('https://sso.test/auth/logout');
+        $response = $this->actingAs($user)->get('/probe');
+
+        $response->assertRedirect('/auth/sso/redirect?intended='.urlencode(url('/probe')));
+        $this->assertStringNotContainsString('/auth/logout', (string) $response->headers->get('Location'));
 
         $this->assertGuest();
         $this->assertSame(0, SsoSessionAction::query()->count());
@@ -107,7 +110,27 @@ class SessionActionsTest extends MasterDataTestCase
         $this->actingAs($user)
             ->withSession([EnforceSsoSessionActions::SESSION_SIGNED_IN_AT => now()->subMinutes(5)->getTimestamp()])
             ->get('/probe')
-            ->assertRedirect('https://sso.test/auth/logout');
+            ->assertRedirect('/auth/sso/redirect?intended='.urlencode(url('/probe')));
+
+        $this->assertGuest();
+    }
+
+    public function test_a_sign_out_instruction_answers_json_requests_with_401_and_never_names_sso_logout(): void
+    {
+        $user = $this->probeUser();
+        SsoSessionAction::create(['user_id' => $user->id, 'action' => SsoSessionAction::ACTION_FORCE_LOGOUT, 'payload' => ['reason' => 'sso_logout'], 'expires_at' => now()->addMinutes(10)]);
+
+        $this->actingAs($user)->getJson('/probe')->assertStatus(401)->assertHeaderMissing('Location');
+
+        $this->assertGuest();
+    }
+
+    public function test_a_sign_out_instruction_on_a_form_post_goes_back_through_the_sso_redirect_to_the_home_page(): void
+    {
+        $user = $this->probeUser();
+        SsoSessionAction::create(['user_id' => $user->id, 'action' => SsoSessionAction::ACTION_FORCE_LOGOUT, 'payload' => ['reason' => 'impersonation_ended'], 'expires_at' => now()->addHours(8)]);
+
+        $this->actingAs($user)->post('/probe')->assertRedirect('/auth/sso/redirect?intended='.urlencode(url('/')));
 
         $this->assertGuest();
     }

@@ -1,5 +1,5 @@
 import Pusher from 'pusher-js';
-import type { Confirm, Message, MessageAttachment, Realtime, Support } from './types';
+import type { Confirm, Message, MessageAttachment, MessageLink, Realtime, Support } from './types';
 
 /** `message.created` on the conversation channel (REALTIME-CONTRACT.md). */
 export interface LiveMessage {
@@ -13,6 +13,8 @@ export interface LiveMessage {
     sso_message_id?: number | null;
     kind?: string | null;
     confirm?: Confirm | null;
+    /** Pages our team attached to the reply (a help article is `kind: article`). */
+    links?: MessageLink[] | null;
 }
 
 /** `message.updated` on the conversation channel: the CRM's message id and what changed about it. */
@@ -70,6 +72,10 @@ export function liveToMessage(live: LiveMessage): Message | null {
         crm_message_id: live.id,
         live: true,
     };
+
+    if (live.author_type === 'staff' && Array.isArray(live.links) && live.links.length > 0) {
+        message.links = live.links;
+    }
 
     if (live.author_type === 'staff' && typeof live.kind === 'string') {
         message.kind = live.kind;

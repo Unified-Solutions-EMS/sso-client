@@ -35,6 +35,7 @@ const COPY = {
     assigned: 'from our team has your conversation',
     resolved: 'Our team marked this resolved.',
     teamTag: 'Unified',
+    openGuide: 'Open the guide: {label}',
     automatedTag: 'AI agent',
     updateYes: "Yes, it's fixed",
     updateNo: 'Not yet',
@@ -319,6 +320,15 @@ function renderLinks(links: MessageLink[] | null | undefined): HTMLElement | nul
         }
 
         const label = typeof item.label === 'string' && item.label.trim() !== '' ? item.label.trim() : shortUrl(url);
+
+        if (item.kind === 'article') {
+            const button = link(url, '', 'link-chip article');
+            button.setAttribute('aria-label', COPY.openGuide.replace('{label}', label));
+            button.append(svg(icons.book, 16), h('span', { class: 'label' }, label));
+
+            return [button];
+        }
+
         const chip = link(url, label, 'link-chip');
         chip.prepend(svg(icons.external, 14));
 
@@ -1488,7 +1498,7 @@ class AssistantWidget {
             const bubble = h('div', { class: 'bubble' });
 
             if (message.content) {
-                bubble.append(paragraphs(message.content));
+                bubble.append(paragraphs(message.content, { links: true }));
             }
 
             if (confirm) {
@@ -1496,6 +1506,12 @@ class AssistantWidget {
             }
 
             turn.append(bubble);
+        }
+
+        const links = renderLinks(message.links);
+
+        if (links) {
+            turn.append(links);
         }
 
         if (message.attachments && message.attachments.length > 0) {
@@ -1607,6 +1623,25 @@ class AssistantWidget {
     }
 
     /** Redraws what an automated update adds to a teammate's turn, in place (the turn itself stays, so read receipts keep watching it). */
+    /** A teammate's reply heard live without its links (an older CRM), given them by a poll. */
+    private refreshLinks(message: Message): void {
+        const row = Array.from(this.list.querySelectorAll<HTMLElement>('.turn.staff[data-id]')).find((el) => el.dataset.id === String(message.id));
+        const links = renderLinks(message.links);
+
+        if (!row || !links) {
+            return;
+        }
+
+        const child = (name: string): Element | undefined => Array.from(row.children).find((el) => el.classList.contains(name));
+        const shown = child('links');
+
+        if (shown) {
+            shown.replaceWith(links);
+        } else {
+            (child('bubble') ?? child('staff-head'))?.after(links);
+        }
+    }
+
     private refreshUpdate(message: Message): void {
         const row = Array.from(this.list.querySelectorAll<HTMLElement>('.turn.staff[data-id]')).find((el) => el.dataset.id === String(message.id));
 
@@ -2234,6 +2269,11 @@ class AssistantWidget {
         if (typeof message.kind === 'string' && message.kind !== known.kind) {
             known.kind = message.kind;
             changed = true;
+        }
+
+        if (!known.links?.length && message.links?.length) {
+            known.links = message.links;
+            this.refreshLinks(known);
         }
 
         if (wasLive) {

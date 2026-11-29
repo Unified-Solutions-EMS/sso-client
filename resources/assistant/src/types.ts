@@ -63,6 +63,13 @@ export interface Support {
     seen?: Seen | null;
     /** A teammate wrote past that pointer: a conversation our team started, or a reply not opened yet (absent from an older SSO). */
     unseen_from_team?: boolean | null;
+    /**
+     * Resolved by our team: a new message starts a new conversation that
+     * remembers this one, and only "This isn't fixed yet" reopens it. Absent or
+     * false (an older SSO, or a conversation the Assistant handled alone):
+     * typing continues it.
+     */
+    closed?: boolean | null;
 }
 
 export interface Seen {
@@ -192,6 +199,18 @@ export interface Message {
     handoff?: Handoff | null;
     links?: MessageLink[] | null;
     tone?: 'error' | 'info' | null;
+    /** Local only: the offer's two buttons under this reply, until one is pressed or the person writes again. */
+    offer?: Offer | null;
+}
+
+/**
+ * SSO held a message sent while our team has the conversation because it
+ * looks like a different problem: start a new conversation for it, or keep
+ * it here. `message` is the text the person sent. An unknown kind is ignored.
+ */
+export interface Offer {
+    kind: 'new_conversation' | string;
+    message: string;
 }
 
 /** POST /assistant/messages answer (contract §4.1). */
@@ -212,6 +231,13 @@ export interface TurnResponse {
      */
     turn_state?: 'complete' | 'awaiting_user' | null;
     support?: Support | null;
+    /**
+     * The conversation the turn was stored in. It differs from the one sent
+     * when that one was closed: SSO ran the turn in a new conversation.
+     */
+    conversation_id?: number | string | null;
+    /** A different question while our team has the conversation: the person picks where it goes. */
+    offer?: Offer | null;
 }
 
 export interface Conversation {
@@ -219,6 +245,8 @@ export interface Conversation {
     title: string | null;
     started_at?: string | null;
     messages?: Message[] | null;
+    /** The resolved conversation this one was started from (a message sent to it). Absent from an older SSO. */
+    continued_from?: { id: number | string; title: string | null } | null;
 }
 
 /** A previous thread as listed in the Conversations panel. */
@@ -227,6 +255,10 @@ export interface ConversationSummary {
     title: string | null;
     last_activity_at: string | null;
     message_count: number;
+    /** Absent from an older SSO: listed under Earlier with no tag. */
+    status?: Support['status'] | null;
+    /** A teammate replied there and the person has not seen it yet. */
+    unseen_from_team?: boolean | null;
 }
 
 /** A "Things I can do" pill: the label is shown, the prompt is sent. */
@@ -328,6 +360,8 @@ export interface Rating {
 export interface RatingResponse {
     ok?: boolean;
     rating?: Rating | null;
+    /** A 4 or 5 marks an Assistant-only conversation resolved (absent from an older SSO). */
+    support?: Support | null;
 }
 
 export type BestTime = 'now' | 'this_morning' | 'this_afternoon' | 'tomorrow_morning';

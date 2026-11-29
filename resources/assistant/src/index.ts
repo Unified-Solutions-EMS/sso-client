@@ -9,7 +9,7 @@ import { SeenTracker } from './seen';
 import { MessageSound } from './sound';
 import { styles } from './styles';
 import { UPLOAD_COPY, stillReading, waitUntilRead } from './upload';
-import type { Action, BootstrapResponse, CallbackResponse, Confirm, Conversation, ConversationSummary, Handoff, Intro, Message, MessageAttachment, MessageLink, PlanChange, Rating, Reach, ReviewPlan, ReviewResponse, Suggestion, Support, Tour, TourStep, TurnResponse, WidgetSettings } from './types';
+import type { Action, BootstrapResponse, CallbackResponse, Confirm, Conversation, ConversationSummary, Handoff, Intro, Message, MessageAttachment, MessageLink, Offer, PlanChange, Rating, Reach, ReviewPlan, ReviewResponse, Suggestion, Support, Tour, TourStep, TurnResponse, WidgetSettings } from './types';
 
 /** Where the handoff points when no team is behind the Assistant. */
 const SUPPORT_EMAIL = 'support@unified-solutions.io';
@@ -65,7 +65,22 @@ const COPY = {
     newConversation: 'New conversation',
     noConversations: 'No previous conversations yet.',
     untitled: 'Untitled conversation',
-    reopened: 'Reopened',
+    earlierConversation: 'Earlier conversation',
+    startedFrom: 'Started from',
+    groupOpen: 'Open',
+    groupEarlier: 'Earlier',
+    groupResolved: 'Resolved',
+    tagWithTeam: 'With our team',
+    tagNewReply: 'New reply',
+    tagResolved: 'Resolved',
+    newReplies: 'New reply from our team',
+    closedTitle: 'This conversation is resolved.',
+    startNewConversation: 'Start a new conversation',
+    notFixedYet: "This isn't fixed yet",
+    closedNote: 'A new message starts a new conversation.',
+    teamHasItLead: 'Our team has this conversation. For anything else, ',
+    teamHasItAction: 'start a new conversation',
+    keepItHere: 'Keep it here',
     thingsICanDo: 'Things I can do',
     ideas: 'Ideas',
     hideIdeas: 'Hide ideas',
@@ -338,6 +353,11 @@ function renderLinks(links: MessageLink[] | null | undefined): HTMLElement | nul
     return chips.length > 0 ? h('div', { class: 'links' }, ...chips) : null;
 }
 
+/** Only the offer this widget knows: anything else is a plain reply. */
+function validOffer(offer: Offer | null | undefined): Offer | null {
+    return offer && offer.kind === 'new_conversation' && typeof offer.message === 'string' && offer.message.trim() !== '' ? offer : null;
+}
+
 /** An action with no summary is not an action: nothing to show, nothing to announce. */
 function realActions(actions: Action[] | null | undefined): Action[] {
     return (actions ?? []).filter((action) => typeof action.summary === 'string' && action.summary.trim() !== '');
@@ -408,9 +428,26 @@ class AssistantWidget {
 
     private panelOpen = false;
 
+    /** The labeled Conversations control under the header (class `history`, as the clock icon was). */
     private historyButton!: HTMLButtonElement;
 
+    /** The dot on the Conversations control: another conversation has a reply from our team not seen yet. */
+    private conversationsDot!: HTMLSpanElement;
+
+    /** The bar under the header: "Earlier conversation: …" and "Started from: …". */
     private reopenedBar!: HTMLDivElement;
+
+    /** The earlier conversation picked from the list, so the bar names it while it is open. */
+    private earlier: { id: string; title: string } | null = null;
+
+    /** "This conversation is resolved." at the end of a closed conversation. */
+    private closedCard: HTMLElement | null = null;
+
+    /** The line above the composer: a closed conversation, or one our team has. */
+    private composerNote!: HTMLDivElement;
+
+    /** The reply carrying an offer whose buttons are still showing, with the files the held message carried. */
+    private offerState: { message: Message; offer: Offer; files: Array<{ id: number; name: string; size: number }> } | null = null;
 
     private open = false;
 
@@ -966,17 +1003,18 @@ class AssistantWidget {
         this.fileInput = h('input', { type: 'file', class: 'sr', tabindex: '-1', 'aria-hidden': 'true', onchange: () => void this.onFilePicked() });
         this.attachButton = h('button', { class: 'icon-btn', type: 'button', 'aria-label': COPY.attach, title: COPY.attach, onclick: () => this.fileInput.click() }, svg(icons.paperclip));
 
+        this.conversationsDot = h('span', { class: 'dot', hidden: true });
         this.historyButton = h(
             'button',
             {
-                class: 'icon-btn history',
+                class: 'tool history',
                 type: 'button',
-                'aria-label': COPY.conversations,
-                title: COPY.conversations,
                 'aria-expanded': 'false',
                 onclick: () => this.setPanelOpen(!this.panelOpen),
             },
-            svg(icons.clock),
+            svg(icons.list, 16),
+            h('span', { class: 'tool-label' }, COPY.conversations),
+            this.conversationsDot,
         );
 
         this.subtitleEl = h('div', { class: 'subtitle' }, COPY.subtitle);
@@ -986,13 +1024,21 @@ class AssistantWidget {
             'header',
             { class: 'header' },
             h('div', { class: 'title-wrap' }, h('h2', { id: 'ua-title' }, svg(icons.sparkles, 16), this.titleEl), this.subtitleEl),
-            this.historyButton,
             h('button', { class: 'icon-btn', type: 'button', 'aria-label': COPY.close, onclick: () => this.setOpen(false) }, svg(icons.close)),
         );
 
-        this.reopenedBar = h('div', { class: 'reopened', hidden: true, role: 'status' });
+        // Always visible, with their words: people need to see that separate conversations exist.
+        const toolbar = h(
+            'div',
+            { class: 'toolbar' },
+            this.historyButton,
+            h('button', { class: 'tool new-conversation', type: 'button', onclick: () => void this.newConversation() }, svg(icons.plus, 16), h('span', { class: 'tool-label' }, COPY.newConversation)),
+        );
 
-        this.panelList = h('div', { class: 'threads' });
+        this.reopenedBar = h('div', { class: 'reopened', hidden: true });
+        this.composerNote = h('div', { class: 'composer-note', hidden: true, role: 'status' });
+
+        this.panelList = h('div', { class: 'thread-groups' });
         this.panel = h(
             'section',
             { class: 'panel', 'aria-label': COPY.conversations, hidden: true },
@@ -1000,7 +1046,6 @@ class AssistantWidget {
             h(
                 'div',
                 { class: 'panel-body' },
-                h('button', { class: 'btn secondary new-conversation', type: 'button', onclick: () => void this.newConversation() }, svg(icons.plus, 14), COPY.newConversation),
                 this.teamEntryEl,
                 this.panelList,
             ),
@@ -1009,6 +1054,7 @@ class AssistantWidget {
         const footer = h(
             'footer',
             { class: 'footer' },
+            this.composerNote,
             this.teamChipEl,
             this.pendingEl,
             h('div', { class: 'composer' }, this.attachButton, this.input, this.sendButton),
@@ -1027,7 +1073,7 @@ class AssistantWidget {
 
         const body = h('div', { class: 'body' }, this.reopenedBar, this.list, footer, this.panel);
 
-        this.drawer = h('section', { class: 'drawer', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'ua-title', 'aria-hidden': 'true' }, header, body);
+        this.drawer = h('section', { class: 'drawer', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'ua-title', 'aria-hidden': 'true' }, header, toolbar, body);
 
         this.drawer.addEventListener('keydown', (event) => {
             if (event.key !== 'Escape') {
@@ -1140,6 +1186,7 @@ class AssistantWidget {
         this.tourActive = false;
         this.tourPillsEl = null;
         this.feedbackCard = null;
+        this.closedCard = null;
         this.rating = bootstrap.rating ?? null;
         this.ratingCard = null;
         this.ratingDue = false;
@@ -1171,9 +1218,116 @@ class AssistantWidget {
         }
 
         this.syncPolling();
+        this.offerState = null;
+        this.renderContextBar();
+        this.badgeOtherConversations();
 
         if (this.support?.status === 'resolved') {
             this.offerRating();
+        }
+
+        this.renderConversationState();
+    }
+
+    /** The open conversation is closed: our team resolved it, so a new message starts a new one. */
+    private isClosed(): boolean {
+        return this.support?.status === 'resolved' && this.support.closed === true;
+    }
+
+    /**
+     * The closed card goes at the very end of the thread (after the rating
+     * card) and the line above the composer follows who has the conversation.
+     */
+    private renderConversationState(): void {
+        if (this.isClosed()) {
+            this.closedCard ??= this.buildClosedCard();
+            this.list.append(this.closedCard);
+        } else {
+            this.closedCard?.remove();
+            this.closedCard = null;
+        }
+
+        this.composerNote.replaceChildren();
+
+        if (this.isClosed()) {
+            this.composerNote.append(COPY.closedNote);
+        } else if (this.support?.status === 'needs_teammate') {
+            const start = h('button', { class: 'link start-new', type: 'button', onclick: () => void this.newConversation(true) }, COPY.teamHasItAction);
+            this.composerNote.append(COPY.teamHasItLead, start, '.');
+        }
+
+        this.composerNote.hidden = this.composerNote.childNodes.length === 0;
+    }
+
+    private buildClosedCard(): HTMLElement {
+        const start = h('button', { class: 'btn primary start-new', type: 'button', onclick: () => void this.newConversation() }, COPY.startNewConversation);
+        const reopen = h('button', { class: 'btn secondary not-fixed', type: 'button' }, COPY.notFixedYet);
+        const card = h('div', { class: 'card closed-card' }, h('div', { class: 'card-title' }, COPY.closedTitle), h('div', { class: 'row-actions' }, start, reopen));
+        reopen.addEventListener('click', () => void this.reopenClosed(card));
+
+        return h('div', { class: 'turn assistant closed' }, card);
+    }
+
+    /** "This isn't fixed yet": SSO puts the conversation back with our team and answers with it. */
+    private async reopenClosed(card: HTMLElement): Promise<void> {
+        if (this.busy || this.conversation === null) {
+            return;
+        }
+
+        const buttons = Array.from(card.querySelectorAll('button'));
+        buttons.forEach((button) => (button.disabled = true));
+        this.setBusy(true);
+
+        try {
+            const bootstrap = await this.api.escalate(this.conversation.id, null);
+            this.setBusy(false);
+            this.applyBootstrap(bootstrap);
+        } catch (error) {
+            this.setBusy(false);
+            buttons.forEach((button) => (button.disabled = false));
+            this.appendNotice(this.errorText(error));
+        }
+    }
+
+    /**
+     * The bar under the header: the earlier conversation picked from the list
+     * (opening one only shows it), and the resolved one this conversation was
+     * started from, which opens it.
+     */
+    private renderContextBar(): void {
+        const id = this.conversation ? String(this.conversation.id) : null;
+        const earlier = this.earlier !== null && this.earlier.id === id ? this.earlier : null;
+        this.earlier = earlier;
+        const from = this.conversation?.continued_from ?? null;
+
+        this.reopenedBar.replaceChildren();
+
+        if (earlier) {
+            this.reopenedBar.append(h('div', { class: 'context-line', role: 'status' }, svg(icons.clock, 14), h('span', { class: 'context-text' }, `${COPY.earlierConversation}: ${earlier.title}`)));
+        }
+
+        if (from && from.id !== null && from.id !== undefined) {
+            const title = from.title?.trim() || COPY.untitled;
+            const button = h('button', { class: 'context-line started-from', type: 'button' }, svg(icons.clock, 14), h('span', { class: 'context-text' }, `${COPY.startedFrom}: ${title}`));
+            button.addEventListener('click', () => void this.openConversation({ id: from.id, title: from.title }));
+            this.reopenedBar.append(button);
+        }
+
+        this.reopenedBar.hidden = this.reopenedBar.childNodes.length === 0;
+    }
+
+    /** Other conversations with a reply from our team the person has not seen. */
+    private otherUnseen(): boolean {
+        const currentId = this.conversation ? String(this.conversation.id) : null;
+
+        return this.conversations.some((thread) => thread.unseen_from_team === true && String(thread.id) !== currentId);
+    }
+
+    /** The launcher badge for a reply waiting in another conversation (the open one has its own rule). */
+    private badgeOtherConversations(): void {
+        if (!this.open && this.otherUnseen()) {
+            this.badge.textContent = '1';
+            this.badge.hidden = false;
         }
     }
 
@@ -1191,7 +1345,7 @@ class AssistantWidget {
         if (open) {
             this.renderThreads();
             this.renderSoundSwitch();
-            window.setTimeout(() => this.panel.querySelector<HTMLElement>('.new-conversation')?.focus(), 30);
+            window.setTimeout(() => this.panel.querySelector<HTMLElement>('.talk-to-team, .thread, .sound-switch')?.focus(), 30);
         } else {
             this.historyButton.focus();
         }
@@ -1226,6 +1380,8 @@ class AssistantWidget {
         const currentId = this.conversation ? String(this.conversation.id) : null;
         const previous = this.conversations.filter((thread) => String(thread.id) !== currentId);
 
+        this.conversationsDot.hidden = !this.otherUnseen();
+        this.historyButton.setAttribute('aria-label', this.otherUnseen() ? `${COPY.conversations}, ${COPY.newReplies}` : COPY.conversations);
         this.panelList.replaceChildren();
 
         if (previous.length === 0) {
@@ -1234,18 +1390,45 @@ class AssistantWidget {
             return;
         }
 
-        for (const thread of previous) {
-            const count = thread.message_count === 1 ? '1 message' : `${thread.message_count} messages`;
-            const meta = [dayLabel(thread.last_activity_at), count].filter(Boolean).join(' · ');
-            const button = h(
-                'button',
-                { class: 'thread', type: 'button', 'data-conversation': String(thread.id) },
-                h('div', { class: 'thread-title' }, thread.title?.trim() || COPY.untitled),
-                h('div', { class: 'thread-meta' }, meta),
-            );
-            button.addEventListener('click', () => void this.openConversation(thread));
-            this.panelList.append(button);
+        // A summary from an older SSO has no status: Earlier, untagged, so the list looks as it did.
+        const groups: Array<{ key: string; title: string; threads: ConversationSummary[] }> = [
+            { key: 'open', title: COPY.groupOpen, threads: previous.filter((thread) => thread.status === 'needs_teammate') },
+            { key: 'earlier', title: COPY.groupEarlier, threads: previous.filter((thread) => thread.status !== 'needs_teammate' && thread.status !== 'resolved') },
+            { key: 'resolved', title: COPY.groupResolved, threads: previous.filter((thread) => thread.status === 'resolved') },
+        ].filter((group) => group.threads.length > 0);
+        const headed = !(groups.length === 1 && groups[0].key === 'earlier');
+
+        for (const group of groups) {
+            const headingId = `ua-group-${group.key}`;
+            const section = h('section', { class: `thread-group ${group.key}`, 'data-group': group.key });
+
+            if (headed) {
+                section.setAttribute('aria-labelledby', headingId);
+                section.append(h('h3', { class: 'thread-group-title', id: headingId }, group.title));
+            }
+
+            section.append(h('div', { class: 'threads' }, ...group.threads.map((thread) => this.renderThreadRow(thread))));
+            this.panelList.append(section);
         }
+    }
+
+    private renderThreadRow(thread: ConversationSummary): HTMLElement {
+        const count = thread.message_count === 1 ? '1 message' : `${thread.message_count} messages`;
+        const meta = [dayLabel(thread.last_activity_at), count].filter(Boolean).join(' · ');
+        const tags = [
+            thread.unseen_from_team === true ? h('span', { class: 'tag new-reply' }, COPY.tagNewReply) : null,
+            thread.status === 'needs_teammate' ? h('span', { class: 'tag with-team' }, COPY.tagWithTeam) : null,
+            thread.status === 'resolved' ? h('span', { class: 'tag resolved' }, COPY.tagResolved) : null,
+        ].filter((tag): tag is HTMLSpanElement => tag !== null);
+        const button = h(
+            'button',
+            { class: 'thread', type: 'button', 'data-conversation': String(thread.id) },
+            h('div', { class: 'thread-title' }, thread.title?.trim() || COPY.untitled),
+            h('div', { class: 'thread-meta' }, h('span', {}, meta), ...tags),
+        );
+        button.addEventListener('click', () => void this.openConversation(thread));
+
+        return button;
     }
 
     private async newConversation(rated = false): Promise<void> {
@@ -1265,8 +1448,8 @@ class AssistantWidget {
             const bootstrap = await this.api.clear();
             this.setBusy(false);
             this.clearStoredTour();
+            this.earlier = null;
             this.applyBootstrap(bootstrap);
-            this.reopenedBar.hidden = true;
             this.setPanelOpen(false);
             this.input.focus();
         } catch (error) {
@@ -1275,7 +1458,7 @@ class AssistantWidget {
         }
     }
 
-    private async openConversation(thread: ConversationSummary): Promise<void> {
+    private async openConversation(thread: Pick<ConversationSummary, 'id' | 'title'>): Promise<void> {
         if (this.busy) {
             return;
         }
@@ -1290,9 +1473,8 @@ class AssistantWidget {
                 return;
             }
 
+            this.earlier = { id: String(bootstrap.conversation?.id ?? thread.id), title: bootstrap.conversation?.title?.trim() || thread.title?.trim() || COPY.untitled };
             this.applyBootstrap(bootstrap);
-            this.reopenedBar.replaceChildren(svg(icons.clock, 14), `${COPY.reopened}: ${bootstrap.conversation?.title?.trim() || thread.title?.trim() || COPY.untitled}`);
-            this.reopenedBar.hidden = false;
             this.setPanelOpen(false);
             this.offerRating();
         } catch (error) {
@@ -1464,6 +1646,10 @@ class AssistantWidget {
             turn.append(this.renderHandoff(message.handoff));
         }
 
+        if (message.offer) {
+            turn.append(this.renderOffer(message));
+        }
+
         const time = timeLabel(message.at);
 
         if (time) {
@@ -1604,8 +1790,8 @@ class AssistantWidget {
                 this.rating = result.rating;
             }
 
-            if (this.support && result.status && SUPPORT_STATUSES.includes(result.status)) {
-                this.support = { ...this.support, status: result.status };
+            if (this.support && result.status && SUPPORT_STATUSES.includes(result.status) && result.status !== this.support.status) {
+                this.support = this.withStatus(result.status);
             }
 
             this.refreshUpdate(message);
@@ -1986,8 +2172,10 @@ class AssistantWidget {
         this.dropFeedbackCard();
         this.dropRatingCard();
         this.dropFailedTurn();
+        this.dropOffer();
         const userId = `u-${Date.now()}`;
         const draftKey = this.draftKey();
+        const sentTo = this.conversation?.id ?? null;
         this.push({
             id: userId,
             role: 'user',
@@ -2000,7 +2188,7 @@ class AssistantWidget {
         this.slowTimer.start((label) => this.setWaitingLabel(label));
 
         try {
-            const turn = await this.api.send(text, this.activeSetupApp(), this.conversation?.id ?? null, files.map((file) => file.id));
+            const turn = await this.api.send(text, this.activeSetupApp(), sentTo, files.map((file) => file.id));
             const failure = failedTurnError(turn);
 
             if (failure !== null) {
@@ -2013,7 +2201,14 @@ class AssistantWidget {
             this.renderPendingFiles();
 
             clearDraftIfSent(draftKey, text);
-            this.acceptTurn(turn);
+
+            if (validOffer(turn.offer) === null && sentTo !== null && turn.conversation_id !== null && turn.conversation_id !== undefined && String(turn.conversation_id) !== String(sentTo)) {
+                await this.showStoredElsewhere(turn);
+
+                return;
+            }
+
+            this.acceptTurn(turn, files);
             this.advanceTour(turn);
         } catch (error) {
             this.showFailedTurn(text, userId, this.errorText(error), isBusy(error));
@@ -2089,9 +2284,49 @@ class AssistantWidget {
         }
     }
 
-    private acceptTurn(turn: TurnResponse): void {
+    /**
+     * SSO stored the turn in another conversation (the one sent to was
+     * closed): show that one, which already holds the message and the reply,
+     * then what usually follows a reply. If it cannot be read, the reply shows
+     * here and the next load finds the new conversation.
+     */
+    private async showStoredElsewhere(turn: TurnResponse): Promise<void> {
+        let bootstrap: BootstrapResponse | null = null;
+
+        try {
+            bootstrap = await this.api.bootstrap(turn.conversation_id ?? null);
+        } catch {
+            bootstrap = null;
+        }
+
+        if (!bootstrap || bootstrap.enabled === false || !bootstrap.conversation) {
+            this.acceptTurn(turn);
+
+            return;
+        }
+
+        this.earlier = null;
+        this.applyBootstrap(bootstrap);
+
+        const actions = realActions(turn.actions);
+
+        if (actions.length > 0) {
+            announceActions(actions);
+        }
+
+        const applied = turn.review !== null && turn.review !== undefined && APPLIED_PLAN_STATUSES.includes(turn.review.status);
+
+        if ((turn.turn_state ?? 'complete') === 'complete' && (actions.length > 0 || applied)) {
+            this.offerFeedback(typeof turn.message_id === 'number' ? turn.message_id : null);
+        }
+
+        this.armRatingIdle();
+    }
+
+    private acceptTurn(turn: TurnResponse, files: Array<{ id: number; name: string; size: number }> = []): void {
         const actions = realActions(turn.actions);
         const wasWaiting = this.support?.status === 'needs_teammate';
+        const offer = validOffer(turn.offer);
 
         if (turn.support) {
             this.support = turn.support;
@@ -2119,6 +2354,22 @@ class AssistantWidget {
             this.pendingReview = turn.review;
         }
 
+        if (offer) {
+            // The message is held, not stored: no feedback, no rating, the person picks where it goes.
+            message.offer = offer;
+            message.content = message.content || offer.message;
+            this.offerState = { message, offer, files };
+            this.push(message);
+
+            if (turn.notice) {
+                this.appendNotice(turn.notice);
+            }
+
+            this.syncPolling();
+
+            return;
+        }
+
         if (message.content || message.actions?.length || message.review || message.handoff || message.links?.length) {
             this.push(message);
         }
@@ -2141,6 +2392,74 @@ class AssistantWidget {
 
         // Handed to our team by this turn: fetch the "Handed to our team" line now.
         this.syncPolling(!wasWaiting && this.support?.status === 'needs_teammate');
+    }
+
+    /* A different question while our team has the conversation */
+
+    private renderOffer(message: Message): HTMLElement {
+        const start = h('button', { class: 'btn primary sm offer-new', type: 'button' }, COPY.startNewConversation);
+        const keep = h('button', { class: 'btn secondary sm offer-keep', type: 'button' }, COPY.keepItHere);
+        const row = h('div', { class: 'row-actions offer-actions' }, start, keep);
+        start.addEventListener('click', () => void this.takeOffer(message, true, row));
+        keep.addEventListener('click', () => void this.takeOffer(message, false, row));
+
+        return row;
+    }
+
+    /**
+     * Start a new conversation: SSO drops the held message, the new
+     * conversation is shown and the message is sent there with its files.
+     * Keep it here: SSO stores the held message for our team.
+     */
+    private async takeOffer(message: Message, startNew: boolean, row: HTMLElement): Promise<void> {
+        const state = this.offerState;
+
+        if (this.busy || state === null || state.message !== message || this.conversation === null) {
+            return;
+        }
+
+        const buttons = Array.from(row.querySelectorAll('button'));
+        buttons.forEach((button) => (button.disabled = true));
+        this.setBusy(true);
+
+        try {
+            if (!startNew) {
+                const bootstrap = await this.api.escalate(this.conversation.id, null);
+                this.setBusy(false);
+                this.applyBootstrap(bootstrap);
+
+                return;
+            }
+
+            const waiting = this.pendingFiles.filter((file) => !state.files.some((held) => held.id === file.id));
+            const bootstrap = await this.api.clear();
+            this.setBusy(false);
+            this.clearStoredTour();
+            this.earlier = null;
+            this.applyBootstrap(bootstrap);
+            this.pendingFiles = [...state.files, ...waiting];
+            this.renderPendingFiles();
+            await this.send(state.offer.message);
+        } catch (error) {
+            this.setBusy(false);
+            buttons.forEach((button) => (button.disabled = false));
+            this.appendNotice(this.errorText(error));
+        }
+    }
+
+    /** The person wrote something else instead: SSO keeps both, so the buttons go. */
+    private dropOffer(): void {
+        if (this.offerState === null) {
+            return;
+        }
+
+        const { message } = this.offerState;
+        message.offer = null;
+        this.offerState = null;
+        Array.from(this.list.querySelectorAll<HTMLElement>('.turn[data-id]'))
+            .find((el) => el.dataset.id === String(message.id))
+            ?.querySelector('.offer-actions')
+            ?.remove();
     }
 
     /* Our team's replies */
@@ -2229,8 +2548,20 @@ class AssistantWidget {
                 this.badgeUnseenFromTeam();
             }
 
-            if (updates.status && this.support && updates.status !== this.support.status) {
-                this.support = { ...this.support, status: updates.status };
+            const closed = typeof updates.support?.closed === 'boolean' ? updates.support.closed : undefined;
+            const statusChanged = Boolean(updates.status && this.support && updates.status !== this.support.status);
+
+            if (statusChanged && this.support && updates.status) {
+                this.support = this.withStatus(updates.status);
+            }
+
+            const closedChanged = closed !== undefined && this.support !== null && this.support.closed !== closed;
+
+            if (closedChanged && this.support) {
+                this.support = { ...this.support, closed };
+            }
+
+            if (statusChanged || closedChanged) {
                 this.supportChanged();
             }
         } catch {
@@ -2415,7 +2746,7 @@ class AssistantWidget {
         this.assignee = assignee;
 
         if (status && SUPPORT_STATUSES.includes(status) && status !== this.support.status) {
-            this.support = { ...this.support, status };
+            this.support = this.withStatus(status);
 
             if (status === 'resolved') {
                 this.pushLocalLine(COPY.resolved);
@@ -2499,6 +2830,7 @@ class AssistantWidget {
      * for our team.
      */
     private async sendToTeam(text: string, files: Array<{ id: number; name: string; size: number }>): Promise<void> {
+        this.dropOffer();
         this.dropFeedbackCard();
         this.dropRatingCard();
         this.dropFailedTurn();
@@ -2584,6 +2916,23 @@ class AssistantWidget {
         this.renderTeamEntry();
         this.syncAttach();
         this.renderSuggestions();
+        this.renderConversationState();
+    }
+
+    /**
+     * A status heard from a poll, the socket or an update's answer. A
+     * conversation our team had and resolved is closed, but only an SSO that
+     * sends `closed` closes conversations; for an older one it stays unknown.
+     */
+    private withStatus(status: Support['status']): Support {
+        const current = this.support as Support;
+        let closed = current.closed;
+
+        if (typeof closed === 'boolean') {
+            closed = status === 'resolved' ? closed || current.status === 'needs_teammate' : false;
+        }
+
+        return { ...current, status, closed };
     }
 
     /* Files waiting to go with the next message */
@@ -2655,7 +3004,7 @@ class AssistantWidget {
         const card = new RatingCard({
             rating: this.rating as Rating,
             callOffered: this.support?.enabled === true && this.api.canRequestCall(),
-            rate: (score, note) => this.api.rate(conversationId, score, note),
+            rate: (score, note) => this.api.rate(conversationId, score, note).then((answer) => this.ratingSupport(conversationId, answer)),
             requestCall: (phone, bestTime, note) => this.api.requestCall(conversationId, phone, bestTime, note),
             finished: (outcome, rating) => this.ratingFinished(card, outcome, rating),
             called: (answer) => this.callRequested(answer),
@@ -2663,9 +3012,26 @@ class AssistantWidget {
         });
         this.ratingCard = card;
         this.list.append(card.element);
+
+        // The rating card first, then "This conversation is resolved."
+        if (this.closedCard) {
+            this.list.append(this.closedCard);
+        }
+
         this.scrollToEnd();
 
         return true;
+    }
+
+    /** A 4 or 5 marks an Assistant-only conversation resolved: SSO sends the new state with the rating. */
+    private ratingSupport<T extends { support?: Support | null }>(conversationId: number | string, answer: T): T {
+        if (answer.support && String(this.conversation?.id ?? '') === String(conversationId)) {
+            this.support = answer.support;
+            this.supportChanged();
+            this.syncPolling();
+        }
+
+        return answer;
     }
 
     private ratingFinished(card: RatingCard, outcome: 'skipped' | 'rated' | 'declined', rating: Rating | null): void {
@@ -2976,6 +3342,10 @@ class AssistantWidget {
         }
 
         this.list.append(this.renderTurn(message));
+
+        if (this.closedCard) {
+            this.list.append(this.closedCard);
+        }
 
         if (!this.typingEl.hidden) {
             this.list.append(this.typingEl);

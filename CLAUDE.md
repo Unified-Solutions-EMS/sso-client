@@ -918,6 +918,18 @@ Auto-discovered via `SsoServiceProvider`; config published as `config/sso.php` +
   which also lost the intended URL because `sso.server_url` is unset there, so a second OAuth trip landed
   on the dashboard 10-15 s later. The fallback now reads `sso.server_url` then `sso.base_url`, and with
   neither sends the person back through the SSO redirect route with `intended` set.
+  **A forced sign-out ends this app's session only; it never goes to SSO's `/auth/logout` (2026-11-28).**
+  The instruction comes from SSO, where the sign-out has already happened and every app has been told. The
+  middleware used to send the browser to `{sso}/auth/logout` anyway, which ended whatever SSO session the
+  browser had by then (often one the person had just started), revoked every token and queued a new
+  `force_logout` in every app for another 15 minutes. Each app that still held an older session did the
+  same on its first click, so one sign-out cost one extra sign-in per app (James, 2026-11-28: sign in,
+  open Billing, sign in again, open the CRM, sign in again; another person was bounced 8 times in 18
+  minutes the same night). `EnforceSsoSessionActions::endLocalSession()` now signs out of this app and
+  goes back through `sso.routes.redirect` with `intended` (the home page for a non-GET request; JSON
+  requests get a 401): a live SSO session signs the person straight back in, a dead one shows the
+  sign-in page. An app's own Sign out button still goes through SSO's `/auth/logout`
+  (`SsoCallbackController::logout`), which is the only thing that should.
   **A role change from SSO takes effect on the person's next click (UNI-1818, James 2026-11-23).** Before, a
   `user.app_role_changed` / `user.company_role_changed` rewrote `company_user_roles` (or removed the
   membership for No access) but not Spatie's `model_has_roles`, so `can()` / `hasRole()` kept the old role

@@ -17,8 +17,9 @@ use Unified\SsoClient\SsoSessionState;
  * on the user's next request and applies the side effects.
  *
  * Three action kinds today:
- *   - force_logout: kill the local session and bounce through SSO logout
- *     so every app's session for this user gets cleared.
+ *   - force_logout: end the local session and go back through the SSO
+ *     redirect. SSO already told every app; it is never sent to SSO's own
+ *     sign-out again (see endLocalSession()).
  *   - set_company: SSO impersonation said "this user should now be
  *     scoped to company X" — we update selected_company_id and load the
  *     correct company-scoped roles.
@@ -96,16 +97,7 @@ class EnforceSsoSessionActions
         }
 
         if ($forceLogout) {
-            Auth::logout();
-            $request->session()->invalidate();
-            $request->session()->regenerateToken();
-
-            $ssoUrl = rtrim((string) (config('sso.server_url') ?: config('sso.base_url')), '/');
-            if ($ssoUrl) {
-                return redirect()->away($ssoUrl.'/auth/logout');
-            }
-
-            return redirect()->to(config('sso.routes.redirect', '/auth/sso/redirect').'?intended='.urlencode($request->fullUrl()));
+            return $this->endLocalSession($request);
         }
 
         if ($setCompanyId !== null && $setCompanyId > 0) {
@@ -122,6 +114,35 @@ class EnforceSsoSessionActions
         }
 
         return $next($request);
+    }
+
+    /**
+     * End this app's session and go back through the SSO redirect, with the
+     * page the person wanted as `intended`.
+     *
+     * Never through SSO's own `/auth/logout`. The instruction came from SSO:
+     * the sign-out it describes has already happened there and every app has
+     * been told. Sending the browser to `/auth/logout` again ended whatever
+     * SSO session it had by then, including one the person had started since,
+     * revoked every token and queued a fresh sign-out in every app. Each app
+     * that still held an older session then did the same on its first click,
+     * so one sign-out cost a new sign-in per app (2026-11-28). The SSO
+     * redirect signs the person straight back in when their SSO session is
+     * alive and shows the sign-in page when it is not.
+     */
+    protected function endLocalSession(Request $request): Response
+    {
+        Auth::logout();
+        $request->session()->invalidate();
+        $request->session()->regenerateToken();
+
+        if ($request->expectsJson()) {
+            return response()->json(['message' => 'Unauthenticated.'], 401);
+        }
+
+        $intended = $request->isMethod('GET') ? $request->fullUrl() : url('/');
+
+        return redirect()->to(config('sso.routes.redirect', '/auth/sso/redirect').'?intended='.urlencode($intended));
     }
 
     /**

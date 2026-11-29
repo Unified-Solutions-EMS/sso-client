@@ -705,9 +705,11 @@ Auto-discovered via `SsoServiceProvider`; config published as `config/sso.php` +
        resolved." with **Start a new conversation** (the New conversation flow, rating first) and **This isn't
        fixed yet** (`POST escalate {conversation_id, question: null}`, no `message`; the bootstrap-shaped
        answer is applied in place), and the line "A new message starts a new conversation." above the
-       composer (`.composer-note`). `closed` absent or false changes nothing. A status heard from a poll, the
-       socket or an update's answer that moves `needs_teammate` to `resolved` sets `closed: true` only when
-       SSO already sends `closed` (`withStatus()`); an updates answer's own `support.closed` wins.
+       composer (`.composer-note`). `closed` absent or false changes nothing. `closed` is never guessed
+       from a status: the CRM's live `conversation.updated` and an automated update's answer carry only the
+       status, so when either turns the open conversation `resolved` the widget reads `GET updates` once
+       (`learnClosed()`) and takes its `support` block, which carries `closed`; a poll's own `support` block
+       is merged whole. An updates answer without `support` (an older SSO) leaves it not closed.
      - **A turn stored in another conversation.** A turn answer whose `conversation_id` differs from the one
        sent (rule 1: the open one was closed) re-reads `bootstrap?conversation=<id>` and shows it (it holds
        the message and the reply), then the feedback card, action event and rating timer as for any reply;
@@ -728,7 +730,8 @@ Auto-discovered via `SsoServiceProvider`; config published as `config/sso.php` +
      The panel's own New conversation button was dropped (the toolbar has it; `widget-team.test.ts` updated
      for that). Verified headless at 390x844 and 1280x800, light and dark, against a mocked proxy (toolbar,
      grouped list, closed conversation, the with-our-team line, the offer). Tests:
-     `widget-conversations.test.ts`.
+     `widget-conversations.test.ts`, `widget-closed-live.test.ts` (the extra updates read also shows in
+     `widget-automated.test.ts`).
      **Automated updates from our team (2026-11-20, UNI-1672, contract `HALLIGAN-CONTRACT.md`; CRM sends, SSO
      relays, Unified Mobile mirrors).** When a fix ships, the CRM posts one message into the person's
      conversation. On the wire it stays a teammate message (`role: 'staff'`, `author` = the sender's name, which

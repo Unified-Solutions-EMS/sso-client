@@ -1797,6 +1797,10 @@ class AssistantWidget {
             this.refreshUpdate(message);
             this.supportChanged();
             this.syncPolling();
+
+            if (result.status === 'resolved') {
+                void this.learnClosed();
+            }
         } catch {
             if (!block.isConnected) {
                 return;
@@ -2539,29 +2543,22 @@ class AssistantWidget {
                 }
             }
 
-            if (updates.support?.realtime !== undefined && this.support) {
-                this.support = { ...this.support, realtime: updates.support.realtime };
-            }
+            const before = this.support;
 
-            if (updates.support?.unseen_from_team !== undefined && this.support) {
-                this.support = { ...this.support, unseen_from_team: updates.support.unseen_from_team };
-                this.badgeUnseenFromTeam();
-            }
-
-            const closed = typeof updates.support?.closed === 'boolean' ? updates.support.closed : undefined;
-            const statusChanged = Boolean(updates.status && this.support && updates.status !== this.support.status);
-
-            if (statusChanged && this.support && updates.status) {
+            if (this.support && updates.status && updates.status !== this.support.status) {
                 this.support = this.withStatus(updates.status);
             }
 
-            const closedChanged = closed !== undefined && this.support !== null && this.support.closed !== closed;
-
-            if (closedChanged && this.support) {
-                this.support = { ...this.support, closed };
+            // The full support block, when SSO sends one, is the fresh word on status and `closed`.
+            if (this.support && updates.support) {
+                this.support = { ...this.support, ...updates.support };
             }
 
-            if (statusChanged || closedChanged) {
+            if (updates.support?.unseen_from_team !== undefined) {
+                this.badgeUnseenFromTeam();
+            }
+
+            if (before && this.support && (before.status !== this.support.status || before.closed !== this.support.closed)) {
                 this.supportChanged();
             }
         } catch {
@@ -2754,6 +2751,10 @@ class AssistantWidget {
 
             this.supportChanged();
             this.syncPolling();
+
+            if (status === 'resolved') {
+                void this.learnClosed();
+            }
         }
     }
 
@@ -2920,19 +2921,30 @@ class AssistantWidget {
     }
 
     /**
-     * A status heard from a poll, the socket or an update's answer. A
-     * conversation our team had and resolved is closed, but only an SSO that
-     * sends `closed` closes conversations; for an older one it stays unknown.
+     * A bare status heard from the socket or an update's answer. Whether the
+     * conversation is closed is never guessed from it: leaving `resolved`
+     * clears `closed`, and turning `resolved` keeps what SSO last said until
+     * learnClosed() reads the full support block.
      */
     private withStatus(status: Support['status']): Support {
         const current = this.support as Support;
-        let closed = current.closed;
-
-        if (typeof closed === 'boolean') {
-            closed = status === 'resolved' ? closed || current.status === 'needs_teammate' : false;
-        }
+        const closed = status !== 'resolved' && typeof current.closed === 'boolean' ? false : current.closed;
 
         return { ...current, status, closed };
+    }
+
+    /**
+     * The status turned `resolved` from an event that does not say whether the
+     * conversation is closed (the CRM's `conversation.updated`, an update's
+     * answer): read the updates answer once, whose `support` block says.
+     */
+    private async learnClosed(): Promise<void> {
+        if (this.conversation === null || this.support?.status !== 'resolved') {
+            return;
+        }
+
+        this.stopPolling();
+        await this.pollTeam();
     }
 
     /* Files waiting to go with the next message */

@@ -643,12 +643,23 @@ Auto-discovered via `SsoServiceProvider`; config published as `config/sso.php` +
      `links: [{label, url}]` (SSO fills it from a tool result's `open_url` / `open_label` and keeps the address out
      of the reply; absent from an older SSO). They render as `.links` > `a.link-chip` under the message (external
      icon + label, `target="_blank"`, `rel="noopener"`, http(s) only, anything else dropped), and a turn that is
-     only links still renders. In the Assistant's own text (`paragraphs(text, {links: true})`, assistant role
-     only; the person's messages and our team's stay plain) `[label](https://...)` becomes a link with the label
+     only links still renders. In the Assistant's own text (`paragraphs(text, {links: true})`, assistant and
+     staff roles; the person's own messages stay plain) `[label](https://...)` becomes a link with the label
      and a bare `http(s)://` address becomes a link whose text is the host plus path, no scheme, no query, a path
      over 32 characters cut with an ellipsis ("unifiedreporting.unified-apps.com/dashboard"), with the sentence's
      closing punctuation and an unmatched `)` left outside; never the raw address spelled out. Anchors are built
      as elements with `textContent`, never `innerHTML`. Tests: `links.test.ts`, `widget-links.test.ts`.
+     **Links in our team's replies (2026-11-29, James: a pasted link must be clickable, and a help article a
+     teammate attaches shows as a button with its label).** Staff text renders with `paragraphs(text, {links:
+     true})` too (only the person's own messages stay plain). Wire contract (CRM, SSO, widget and Unified-Mobile
+     change together): a staff message may carry `links`, at most 5 items `{label (1..120), url (https only, max
+     2000), kind?: 'article'}` (the only kind today); the CRM sends it in the staff-messages POST body, SSO keeps
+     it in `result.links` and sends it on the staff row (absent when none), and the CRM's `message.created`
+     carries it next to `text` (`liveToMessage` copies it for staff lines). A `kind: 'article'` link renders as
+     `a.link-chip.article` (book icon, the label, `aria-label` "Open the guide: {label}", new tab,
+     `rel="noopener"`); any other kind is the ordinary chip. A reply heard live without links (an older CRM)
+     takes them from the poll's copy (`refreshLinks`). Tests: `widget-staff-links.test.ts`,
+     `widget-realtime.test.ts`.
      **Read receipts for our team (2026-11-17, James: "can we show whether or not a message was seen by the
      user"; SSO, CRM and Unified Mobile on `feature/seen-receipts`).** `seen.ts` (`SeenTracker`) watches every
      staff turn with an `IntersectionObserver` rooted on the message list (a reply counts once half of it, or

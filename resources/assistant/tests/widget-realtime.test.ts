@@ -251,6 +251,36 @@ describe('widget: our team live over the CRM socket', () => {
         expect(shadow().querySelectorAll('.turn.user')).toHaveLength(1);
     });
 
+    it('shows the help article a teammate attached, and links a poll brings to a reply heard without them', async () => {
+        const article = { label: 'Export to the state', url: 'https://wiki.unified-apps.com/cloudpcr/state-export', kind: 'article' };
+
+        pusher().only().emit('message.created', { message: { id: 557, author_type: 'staff', author_name: 'Val Ramos', text: 'This covers it.', links: [article], sso_message_id: null } });
+        pusher().only().emit('message.created', { message: { id: 558, author_type: 'staff', author_name: 'Val Ramos', text: 'And this one.', sso_message_id: null } });
+        await flush();
+
+        const first = shadow().querySelector<HTMLAnchorElement>('.turn.staff[data-id="crm-557"] .links a.article')!;
+        expect(first.textContent).toBe('Export to the state');
+        expect(shadow().querySelector('.turn.staff[data-id="crm-558"] .links')).toBeNull();
+
+        replies.updates.push({
+            status: 200,
+            body: {
+                status: 'needs_teammate',
+                last_message_id: 14,
+                messages: [
+                    { id: 13, role: 'staff', author: 'Val Ramos', content: 'This covers it.', crm_message_id: 557, links: [article] },
+                    { id: 14, role: 'staff', author: 'Val Ramos', content: 'And this one.', crm_message_id: 558, links: [{ label: 'Facilities page', url: 'https://cloudpcr.unified-apps.com/facilities' }] },
+                ],
+                support: support('needs_teammate'),
+            },
+        });
+        await wait(60000);
+
+        expect(shadow().querySelectorAll('.turn.staff')).toHaveLength(3);
+        expect(shadow().querySelectorAll('.turn.staff[data-id="13"] .links a')).toHaveLength(1);
+        expect(shadow().querySelector('.turn.staff[data-id="14"] .links a.link-chip')!.textContent).toBe('Facilities page');
+    });
+
     it('tells our team the person is typing at most once every 3 seconds', async () => {
         const input = shadow().querySelector('textarea')!;
         const type = (text: string): void => {

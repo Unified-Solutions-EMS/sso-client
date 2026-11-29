@@ -354,6 +354,14 @@ a.file-chip:hover, a.file-chip:focus-visible { border-color: rgb(var(--ua-primar
 }
 .link-chip svg { flex: none; }
 .link-chip:hover, .link-chip:focus-visible { border-color: rgb(var(--ua-primary)); background: rgb(var(--ua-primary-subtle)); }
+/* A help article our team attached: a button, a step up from a chip */
+.link-chip.article {
+  gap: 8px; min-height: 40px; padding: 8px 14px; border-radius: 8px;
+  border-color: rgb(var(--ua-primary)); background: rgb(var(--ua-surface)); box-shadow: var(--ua-shadow-sm);
+  font-size: 13px; font-weight: 600; line-height: 1.3; text-align: left;
+}
+.link-chip.article .label { min-width: 0; overflow-wrap: anywhere; }
+.link-chip.article:hover, .link-chip.article:focus-visible { background: rgb(var(--ua-surface)); box-shadow: 0 0 0 1px rgb(var(--ua-primary)), var(--ua-shadow-sm); }
 .pending-files { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .pending-files[hidden] { display: none; }
 .team-mode { display: flex; margin-bottom: 8px; }

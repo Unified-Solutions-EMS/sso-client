@@ -154,6 +154,8 @@ export interface Handoff {
 export interface MessageLink {
     label: string;
     url: string;
+    /** `article`: a help article our team attached to a reply, shown as a button. Missing or anything else: a plain chip. */
+    kind?: 'article' | string | null;
 }
 
 /**

@@ -1061,6 +1061,8 @@ Auto-discovered via `SsoServiceProvider`; config published as `config/sso.php` +
 - **Migrations** — `sso_session_actions` table, `users.staff_roles` and `companies.release_channel` columns,
   loaded from the package (each guarded with `Schema::hasColumn()`, so a second copy in an app is harmless).
 - **Release channels** — stable and beta deployments of one app on one database; see "Release channels" below.
+- **Migration check** — `release:check-migrations` fails CI when a migration would break the stable release on the
+  shared database; see "Migration check" below.
 - **Master data mirrors** (`src/MasterData/`) — SSO is canonical for shared master data; apps hold
   a read-only mirror per entity, opted into with `config('sso.master_data.<entity>')` (env
   `SSO_MASTER_DATA_QUALIFICATIONS`, `SSO_MASTER_DATA_DIVISIONS`, `SSO_MASTER_DATA_LOCATIONS`, `SSO_MASTER_DATA_VEHICLES`,
@@ -2097,6 +2099,86 @@ deployment's channel, URLs, worker queues, the queue map with the beta workers i
    adopts the package, or it redirects twice.
 
 Tests: `tests/Feature/Release/*`.
+
+## Migration check (`release:check-migrations`)
+
+Stable and beta run on ONE database, so a migration that reaches beta must leave stable's code working: it may
+add, never take away or tighten. `php artisan release:check-migrations [--base=origin/main]
+[--path=database/migrations] [--format=text|json]` enforces that in CI. It never connects to a database.
+
+**What it reads.** `git diff --name-status --no-renames <merge-base of base and HEAD>` against the working tree,
+plus untracked files under the path, so a CI checkout and a local one with uncommitted migrations are judged the
+same way. A file that exists on the base ref is an **edit** when its content differs (a hotfix carried to both
+branches with the same content is not a change); any other `.php` file is **added**. A missing base ref or a
+shallow checkout is a clear error, exit 2 (CI needs `actions/checkout` with `fetch-depth: 0`, which also gives it
+`origin/main`).
+
+**How it parses.** PHP's own tokenizer (`PhpToken`), no new dependency (nikic/php-parser is only in the package's
+dev tree and in apps through psysh/phpunit, so it is not guaranteed at runtime). `Release\Migrations\MigrationAnalyzer`
+finds `up()` (`down()` is never read), then judges `Schema::` calls (also `\Illuminate\...\Schema` and
+`Schema::connection(...)->`), every `$table->...` chain inside a `Schema::table()` closure (whatever the variable is
+called, including inside `if` blocks), and `DB::statement()` / `DB::unprepared()` (also through `connection()`).
+Tables created anywhere in the migrations being checked (`Schema::create`) are new, not existing: nothing on them
+is flagged.
+
+**Rules** (`MigrationAnalyzer::RULES`, each finding prints file, line and the one-sentence reason):
+
+| Rule | Flags |
+|---|---|
+| `drop-table` | `Schema::drop/dropIfExists/dropAllTables`, `$table->drop()` on an existing table |
+| `drop-column` | `dropColumn`, `dropColumns`, `removeColumn`, `dropTimestamps`, `dropSoftDeletes`, `dropMorphs`, `dropRememberToken`, `dropConstrainedForeignId(For)`, `dropForeignIdFor`, `Schema::dropColumns` |
+| `rename-table` | `Schema::rename`, `$table->rename()` |
+| `rename-column` | `renameColumn` |
+| `not-null-column` | a column added to an existing table with neither `nullable()` nor `default()`/`useCurrent()`/a generated expression (timestamps, softDeletes, nullable morphs and rememberToken are nullable already) |
+| `change-column` | any `->change()`; always flagged, a person must compare it with stable |
+| `unique-index` | `unique()`, `primary()`, a `->unique()`/`->primary()` modifier, or an auto-increment key, on an existing table |
+| `foreign-key` | `foreign()`, `->constrained()`, `->references()` on an existing table |
+| `not-null` | `->nullable(false)` (with or without `change()`) |
+| `raw-sql` | `DB::statement`/`unprepared` whose literal SQL contains ALTER, DROP, RENAME or TRUNCATE |
+| `raw-sql-unreadable` | the same calls when the SQL is built from variables or method calls and has none of those words |
+| `edited-migration` | a migration file already on the base ref was changed or deleted (it has run in production; the change never will) |
+
+Fine, never flagged: a new table with anything in it; a nullable or defaulted column; a plain `index()`; dropping an
+index or a foreign key (loosens); data updates (`DB::table()->update()`, `DB::statement('UPDATE ...')`).
+**A unique or foreign key that includes a column this migration adds as nullable with no default is fine**, even
+from another `Schema::table()` closure in the same file: stable never writes that column, and MySQL does not enforce
+a unique or foreign key on a row where any key column is NULL (the qualifications mirror's
+`(company_id, sso_qualification_id)` index is exactly this).
+
+**Escape hatch, reviewed.** A comment line directly above the flagged statement (only comments or blank lines in
+between):
+
+    // release-check: allow drop-column - stable stopped reading legacy_notes in 2026.11.02
+
+The rule name must match and the reason is required; a malformed allow comment is not applied and the finding says
+so. For `edited-migration` the comment may sit anywhere in the file. An allowed finding is still printed, under
+"ALLOWED BY COMMENT: A PERSON MUST CONFIRM THE STABLE RELEASE STILL WORKS", and does not fail the run. **A
+migration carrying an allow comment is always high risk** (the DevOps path check already treats every migration
+as high risk): a person reviews it line by line against the stable release's code before it merges, and the PR
+says what stable does with the thing being dropped or tightened. The usual safe path is two releases: stop using
+the column in one release, drop it in a later one once that release is stable.
+
+**Exit codes.** 0 nothing blocked (allowed findings may be printed), 1 something blocked, 2 could not compare
+(missing ref, shallow clone, not a git checkout). `--format=json` prints `{base, path, added, edited, failed,
+findings: [{file, line, rule, reason, allowed, allowed_because, note}]}` (or `{base, error}` with exit 2).
+
+**Not seen** (a person still reads migrations): statements reached through the migration's own helper methods or
+closures stored in arrays (Crew's `$columns = ['x' => fn (Blueprint $b) => ...]` mirror migrations), table and
+column names held in constants or variables (a key on such a column cannot be matched to the new nullable column,
+so it is flagged), `Schema::getConnection()` / query-builder schema calls, and data deletions.
+
+**CI step (per app; Truck-Checks first).** After Composer install, on pull requests and pushes for `alpha` and
+`beta`:
+
+```yaml
+      - name: Migrations safe for the stable release
+        if: github.base_ref == 'alpha' || github.base_ref == 'beta' || github.ref_name == 'alpha' || github.ref_name == 'beta'
+        run: php artisan release:check-migrations --base=origin/main
+```
+
+Tests: `tests/Unit/Release/MigrationAnalyzerTest.php` (fixtures in `tests/Fixtures/migrations/`, one per rule) and
+`tests/Feature/Release/CheckMigrationsCommandTest.php` (real throwaway git repositories: committed, untracked,
+edited, allowed, JSON, missing ref, shallow clone).
 
 ## Release discipline
 

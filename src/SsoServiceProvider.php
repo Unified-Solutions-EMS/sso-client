@@ -197,6 +197,7 @@ class SsoServiceProvider extends ServiceProvider
             $this->commands([
                 Console\PurgeFakeUsersCommand::class,
                 Console\ReleaseChannelCommand::class,
+                Console\CheckMigrationsCommand::class,
                 MasterData\Console\ResyncMasterDataCommand::class,
                 MasterData\Console\PushMasterDataCommand::class,
             ]);

@@ -36,8 +36,8 @@ Route::post('/api/sso/actions/{action}', SsoActionController::class)
     ->name('sso.action');
 
 // Agency-status endpoint — CORE_APP_API_KEY auth. App binds AgencyStatusProvider
-// in its AppServiceProvider; SSO MCP composes responses across apps for Fin /
-// coding agents. Returns 200 with isActive=false when the company has no
+// in its AppServiceProvider; SSO MCP composes responses across apps for the
+// Unified Assistant and coding agents. Returns 200 with isActive=false when the company has no
 // presence in this app — that's a normal answer, not an error.
 Route::middleware(ValidateCoreApiKey::class)
     ->get('/api/internal/agency-status/{ssoCompanyId}', AgencyStatusController::class)

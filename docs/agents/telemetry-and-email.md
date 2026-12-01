@@ -46,8 +46,8 @@ Read when your task touches: `src/Metrics/**`, `src/Sentry/**`, `TagSentryContex
     after `EnforceSsoSessionActions` and before the route runs; a listener on `Illuminate\Auth\Events\Authenticated`
     (fires whenever a session guard learns the user: Filament panels, which skip the `web` group, and sign-ins later in
     the request such as the SSO callback); and `AssistantActorResolver::prepare()`, which tags the two ids SSO named.
-  - **Apps add nothing** beyond the package update. App code must not reuse these tag names (SSO's SMS paths set
-    `channel` = `sms` inside a `withScope`, which hides the release channel on those events only). Tests:
+  - **Apps add nothing** beyond the package update. App code must not reuse these tag names (SSO's SMS failure paths
+    tag `comms_channel` = `sms` for this reason; they used `channel` until sso #415). Tests:
     `tests/Feature/Sentry/SentryContextTest.php`.
 - **Email through Twilio (`twilio-comms` mail transport, 2026-11-24)** — `Mail\TwilioCommsTransport`, registered by
   `SsoServiceProvider` (`Mail::extend('twilio-comms')` once `mail.manager` resolves) along with a default

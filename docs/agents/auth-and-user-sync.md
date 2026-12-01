@@ -1,0 +1,109 @@
+# Auth and user sync
+
+Moved verbatim from this repo's `CLAUDE.md` on 2026-11-30. Covers: The OAuth2 login flow (`SsoClient`), `SsoSingleFlight`, `SsoUserSynchronizer` and the `/api/user` contract, `SyncsCompanyRoles`, the roster reconcile endpoint, timezone propagation, and the package's own migrations.
+
+Read when your task touches: `src/SsoClient.php`, `src/Support/SsoSingleFlight*`, `src/SsoUserSynchronizer.php`, `src/Concerns/SyncsCompanyRoles.php`, `Http\RosterMembersController`, login, callback, refresh tokens, `/api/user` payload, company switch, roles per company, staff roles, `users.sso_id`, timezone, package migrations.
+
+---
+
+## OAuth2 login flow, `SsoSingleFlight`, `SsoUserSynchronizer` (was CLAUDE.md "What this package provides")
+
+- **OAuth2 login flow** — `SsoClient` (authorize URL + PKCE, code exchange, refresh, `/api/user`
+  fetch, logout URL) driving `SsoCallbackController` on `/auth/sso/{redirect,callback,logout}`.
+  `EnsureSsoSessionIsFresh` (`sso.session`) and `SsoApiAuthenticate` (`sso.api`) middleware.
+  **The callback URL is single-use.** `consumeOAuthState()` pulls the OAuth state and the PKCE
+  verifier together at the top of `callback()`, so the pair authorizes exactly one trip. They used
+  to be plain reads, and the success path only calls `session()->regenerate()`, which keeps every
+  attribute — so a browser re-navigating to a callback URL it had already used (iOS Safari tab
+  restore, back button, reload) matched the stale state and went on to re-redeem a code SSO had
+  already spent, drawing a 400 `invalid_grant` (UNI-438). A replay now stops at the state check and
+  redirects to login, which SSO answers from its own live session, so the user never sees it. Token
+  exchange and refresh failures name the OAuth `error` and `hint` in the exception message rather
+  than only the status code — four different causes all surface as "HTTP 400" otherwise.
+  **Token requests retry transport errors and 5xx only, never 4xx** (UNI-539). A connection failure
+  or 5xx means Passport never processed the grant, so `exchangeCode()`/`refreshToken()` retry twice
+  (250ms apart) instead of burning a one-shot code on a blip. A 4xx means Passport DID process the
+  grant and refused — retrying would re-present a possibly-consumed credential (double-redeem), so
+  4xx returns immediately. `SsoClientException` carries the OAuth error identifier
+  (`oauthError()` / `isInvalidGrant()`); the callback's catch treats `invalid_grant` as the ordinary
+  tail of a duplicate callback or aged-out code: it logs at info, does **not** `report()` (this was
+  the daily CLOUDPCR-6E / CREW-SCHEDULING-10 Sentry noise), and redirects back through the authorize
+  flow — while still counting toward the loop breaker so a deterministic invalid_grant loop breaks.
+  **Consuming the state only stops a SEQUENTIAL replay.** A session cannot make read-then-write
+  atomic: Laravel loads the payload at the start of a request and writes it back at the end, so two
+  callbacks that OVERLAP both find the state intact, both pass the state check, and both redeem the
+  same authorization code. SSO's own oauth tables showed it — a successful access token issued one to
+  three seconds before every logged failure (UNI-438, reopened). `SsoSingleFlight::claimOAuthState()`
+  settles it with `Cache::add()`, one conditional write the store resolves atomically, so it holds
+  across the several instances Laravel Cloud and Vapor run. The loser stands down: it redirects to
+  login, does **not** `report()` (a duplicate callback is ordinary browser behaviour, not a fault),
+  and does **not** count toward the loop breaker — otherwise a browser that duplicates its callback
+  three times would be shown the sign-in-failed page for a login that actually worked.
+- **`SsoSingleFlight`** — the shared coordination point for credentials that may be spent exactly
+  once, cache-backed because the session cannot do it. `claimOAuthState()` for the callback above;
+  `refreshTokens()` for Passport's ROTATING refresh tokens, where a polling dashboard has several
+  requests in flight when the access token ages out, they all read the same refresh token, and the
+  losers used to present one SSO had already revoked — read as "signed out", session cleared, and the
+  cleared copy written over the winner's freshly refreshed one, ending a session mid-shift over a
+  perfectly good token (UNI-455). One request now runs the exchange under a lock and publishes the
+  result for the short window the others need, so every caller stores the same live pair and whichever
+  write lands last is still correct. A genuinely revoked token still signs the user out, so SSO logout
+  keeps propagating. Everything in the class **fails open**: an unreachable cache degrades to the old
+  uncoordinated behaviour rather than locking the platform out of logging in. Config lives under
+  `sso.coordination_store` / `state_claim_ttl_seconds` / `refresh_*`; leave the store null unless the
+  app's default cache is per-instance (`array`, `file`), which cannot coordinate anything.
+  **Callback failures never redirect forever.** Redirecting a failed callback to the login route
+  re-enters the SSO flow, SSO answers instantly from its own live session, and any deterministic
+  failure loops until the browser gives up (UNI-416). Every failure exit runs through
+  `failCallback()`: it `report()`s the exception so Sentry sees it, counts consecutive failures in
+  the session inside a rolling window (`sso.callback_failure_window_seconds`, 120s), and at
+  `sso.callback_failure_threshold` (3) renders the `sso::sign-in-failed` view with a 500 instead of
+  redirecting. A success clears the counter. If the session store itself is broken the counter can't
+  persist and the breaker can't trip — accepted, and documented in the method.
+- **`SsoUserSynchronizer`** — the heart of the package. Idempotently upserts the user, resolves/creates
+  local companies (match order: `sso_company_id` → `core_tenant_id` → name), attaches memberships,
+  syncs per-company roles into `company_user_roles`, syncs staff roles into `users.staff_roles`, and
+  syncs enabled modules. Apps override by binding `SsoUserSynchronizerContract`.
+  **Link-key collisions never break login.** Before stamping `sso_company_id` or `core_tenant_id`
+  onto the matched row it checks whether a different local row already holds that value; if one does
+  the stamp is skipped and a `CompanyLinkCollisionException` is logged and `report()`ed for a human
+  to merge. An app provisioned before SSO linked the agency's legacy tenant id ends up with exactly
+  this shape, and the unique-key violation used to escape the login transaction (UNI-416). Rows are
+  never merged automatically.
+
+---
+
+## `Concerns\SyncsCompanyRoles` (was CLAUDE.md "What this package provides")
+
+- **`Concerns\SyncsCompanyRoles`** — `loadRolesForCompany()`, `refreshRolesForCompany()`, `hasRoleInCompany()`,
+  `companyRoleNames()` plus staff helpers `isStaff()`, `hasStaffRole()`, `isGlobalAdmin()` reading the
+  package-managed `users.staff_roles` column. Apps must delete hand-rolled copies of these.
+  `loadRolesForCompany()` flushes Spatie's app-wide permission cache, then calls `refreshRolesForCompany()`,
+  which rewrites only this user's `model_has_roles` rows from `company_user_roles` (Spatie's cache holds the
+  role/permission catalog, not who holds which role, so one person's change needs no flush).
+  **`model_has_roles` is per user, not per company or session** (Spatie `teams` is off in every app): it holds
+  the roles of whichever company was loaded last. `hasRoleInCompany()` / `companyRoleNames()` read
+  `company_user_roles` live and are never stale; `can()` / `hasRole()` / `@role` / `role:` route middleware
+  go through Spatie and are only as fresh as the last load.
+
+---
+
+## Roster reconcile, timezone propagation, migrations (was CLAUDE.md "What this package provides")
+
+- **Roster reconcile** — there is no `sso:sync-users` command and no scheduled pull in this package
+  (an earlier doc described one; it was never written, checked 2026-11-22). The heal runs in SSO:
+  its nightly `webhooks:reconcile-rosters` (UNI-1735) asks every app
+  `GET /api/internal/roster/{ssoCompanyId}` (`Http\RosterMembersController`, `ValidateCoreApiKey`)
+  -> `{provisioned: bool, sso_user_ids: [int]}` = the `users.sso_id` of every `company_user` member of
+  the local company with that `sso_company_id` (read with the query builder, no model scopes, so a
+  soft-deleted local user still counts as present and is never re-created), compares it with SSO's
+  members and re-sends `user.created` only for the ones missing, on SSO's backfill queue. Ids only, no
+  names. A company the app does not have answers `provisioned: false` (200). An app on an older package
+  answers 404 there, and SSO skips it. Apps need no code: `composer update unified/sso-client
+  --prefer-dist` is all. Tests: `RosterMembersEndpointTest`.
+- **Timezone propagation** — SSO owns `companies.timezone`; the package mirrors it onto the app's local
+  `companies.timezone` in both the login sync and the `company.updated` webhook, guarded by
+  `Schema::hasColumn()` so apps that haven't adopted the column ignore it. Apps must NOT ship their
+  own timezone selector.
+- **Migrations** — `sso_session_actions` table, `users.staff_roles` and `companies.release_channel` columns,
+  loaded from the package (each guarded with `Schema::hasColumn()`, so a second copy in an app is harmless).

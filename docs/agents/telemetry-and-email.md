@@ -1,8 +1,8 @@
 # Metrics, AI usage, security events, email
 
-Moved verbatim from this repo's `CLAUDE.md` on 2026-11-30. Covers: The `Metrics` facade and session heartbeat middleware, `AiUsage::record`, the `SecurityEvents` facade, and the `twilio-comms` mail transport.
+Moved verbatim from this repo's `CLAUDE.md` on 2026-11-30. Covers: The `Metrics` facade and session heartbeat middleware, `AiUsage::record`, the `SecurityEvents` facade, Sentry context tags, and the `twilio-comms` mail transport.
 
-Read when your task touches: `src/Metrics/**`, `Metrics::`, `TrackSessionMetric`, `AiUsage`, `SecurityEvents::`, honeytokens, `src/Mail/TwilioCommsTransport.php`, `MAIL_MAILER=twilio-comms`, sending email.
+Read when your task touches: `src/Metrics/**`, `src/Sentry/**`, `TagSentryContext`, `Metrics::`, `TrackSessionMetric`, `AiUsage`, `SecurityEvents::`, honeytokens, `src/Mail/TwilioCommsTransport.php`, `MAIL_MAILER=twilio-comms`, sending email.
 
 ---
 
@@ -31,6 +31,24 @@ Read when your task touches: `src/Metrics/**`, `Metrics::`, `TrackSessionMetric`
   Best-effort like Metrics: unconfigured apps log-and-noop, the send job swallows all failures (on a
   sync queue it runs inside the calling request, so it must never raise), and recording defaults to
   OFF under unit tests — pipeline tests opt back in with `config(['security.enabled' => true])`.
+- **Sentry context (2026-12-01)** — `Sentry\SentryContext` (scoped binding) tags every Sentry event so an error says
+  who it hit. Ids only, never email, name or IP. Inert unless `sentry/sentry` is installed (`class_exists(SentrySdk)`;
+  the package only has it in `require-dev` for its tests), and best-effort like Metrics: every failure is swallowed.
+  - **Every event** (web, jobs, commands): `app_slug` = `sso.app_slug`, `channel` = `ReleaseChannel::current()`
+    (`APP_CHANNEL`, alpha / beta / stable, default stable). Set from an `$app->booted()` callback, after
+    sentry-laravel's provider has made its hub current (the hub is taken from the container's `HubInterface` when
+    bound), so sentry-laravel's per-job scopes inherit them. No agency is guessed for jobs or commands.
+  - **Signed-in requests:** user `{id: <users.sso_id>}` plus tags `sso_user_id`, `sso_company_id` (the SSO id of
+    `session('selected_company_id')`, through the bound `MetricContextResolver`, one lookup per request) and
+    `impersonating` (`true` when the session has `impersonator_id`). A guest clears all four, so a long-running worker
+    never carries the last person forward. A user with no `sso_id` gets no user.
+  - **Where it runs:** `Middleware\TagSentryContext` (alias `sso.sentry-context`), auto-appended to the `web` group right
+    after `EnforceSsoSessionActions` and before the route runs; a listener on `Illuminate\Auth\Events\Authenticated`
+    (fires whenever a session guard learns the user: Filament panels, which skip the `web` group, and sign-ins later in
+    the request such as the SSO callback); and `AssistantActorResolver::prepare()`, which tags the two ids SSO named.
+  - **Apps add nothing** beyond the package update. App code must not reuse these tag names (SSO's SMS paths set
+    `channel` = `sms` inside a `withScope`, which hides the release channel on those events only). Tests:
+    `tests/Feature/Sentry/SentryContextTest.php`.
 - **Email through Twilio (`twilio-comms` mail transport, 2026-11-24)** — `Mail\TwilioCommsTransport`, registered by
   `SsoServiceProvider` (`Mail::extend('twilio-comms')` once `mail.manager` resolves) along with a default
   `mail.mailers.twilio-comms` entry when the app's `config/mail.php` has none, so an app needs no code. It posts to

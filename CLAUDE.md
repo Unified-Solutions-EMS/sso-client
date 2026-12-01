@@ -19,7 +19,7 @@ Every app on the platform (about 14) installs this package from GitHub `dev-main
 it too (with `proxy => false` / `bundle_source => local`). It owns: the OAuth login and user/company/role
 sync, the webhook endpoint apps receive SSO events on, the internal `CORE_APP_API_KEY` routes (agency
 status, settings rail, roster, dashboard, assistant tools), the Unified Assistant drawer and proxy,
-metrics / AI usage / security events, the `twilio-comms` mail transport, session actions and security
+metrics / AI usage / security events, Sentry context tags (user, agency, app, channel), the `twilio-comms` mail transport, session actions and security
 headers, the master data mirrors, and release channels. Tests are PHPUnit (`composer test`) plus the
 widget's TypeScript tests (`npm run typecheck`, `npm run build` for `dist/assistant.js`).
 
@@ -42,7 +42,7 @@ the area your task touches before you change it (table below).
 - **Internal routes authenticate through `ValidateCoreApiKey`** (`CORE_APP_API_KEY`, plus
   `CORE_APP_API_KEY_PREVIOUS` during a rotation). No per-feature tokens. Detail:
   `docs/agents/sessions-and-security.md`.
-- **Fail silent where the contract says so.** Metrics, security events and similar recording never
+- **Fail silent where the contract says so.** Metrics, security events, Sentry tagging and similar recording never
   break the calling request. Detail: `docs/agents/telemetry-and-email.md`.
 - **The Assistant never deletes**, its wording is binding (no "chat", "bot", "AI", "support"; no em
   dashes), and tool `args` are never logged. Detail: `docs/agents/assistant-proxy-and-tools.md`.
@@ -68,7 +68,7 @@ the area your task touches before you change it (table below).
 | `docs/agents/assistant-drawer.md` | Assistant overview and the drawer widget | `resources/assistant/**`, `dist/assistant.js`, `<x-unified-assistant />`, launcher, callout, walkthrough, rating, uploads |
 | `docs/agents/assistant-our-team.md` | Talk to our team, live replies, read receipts, one problem per conversation, automated updates, website visitors | escalate, support, `*-CONTRACT.md`, conversations list, Halligan, `ASSISTANT_VISITOR_MODE` |
 | `docs/agents/assistant-proxy-and-tools.md` | `/assistant/*` proxy, the tool contract, wording, tests, install sweep | `src/Assistant/**`, `AssistantToolProvider`, `AssistantTool`, hidden or visitor tools, writing a tool, `tests/Feature/Assistant/*` |
-| `docs/agents/telemetry-and-email.md` | Metrics, AI usage, security events, Twilio mail transport | `Metrics::`, `TrackSessionMetric`, `AiUsage`, `SecurityEvents::`, honeytokens, `twilio-comms`, sending email |
+| `docs/agents/telemetry-and-email.md` | Metrics, AI usage, security events, Sentry context tags, Twilio mail transport | `Metrics::`, `TrackSessionMetric`, `AiUsage`, `SecurityEvents::`, honeytokens, Sentry, `SentryContext`, `twilio-comms`, sending email |
 | `docs/agents/sessions-and-security.md` | Session actions, legacy cookie scrub, security headers/HTTPS/CORS, `CORE_APP_API_KEY` rotation | `EnforceSsoSessionActions`, force logout, `PurgeLegacyApexCookies`, `config/security-headers.php`, CSP, CORS, `ValidateCoreApiKey`, key rotation |
 | `docs/agents/master-data-mirrors.md` | Mirror framework, cutover order, qualifications, divisions, locations, vehicles | `src/MasterData/**`, `SSO_MASTER_DATA_*`, `CatalogMirror`, `ChildRowPolicy`, `sso_*_id` links |
 | `docs/agents/master-data-entities.md` | Facilities, medications, procedures, personnel, agency, contacts, devices, state configurations, units, rotations, other agencies | `PersonnelMirror`, `writeThrough`, `ProjectedMirror`, `UnitMirror`, seats, `Rotations`, `OtherAgencyMirror`, `pushRow` |

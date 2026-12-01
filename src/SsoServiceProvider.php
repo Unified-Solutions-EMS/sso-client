@@ -2,6 +2,7 @@
 
 namespace Unified\SsoClient;
 
+use Illuminate\Auth\Events\Authenticated;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
 use Illuminate\Mail\MailManager;
@@ -44,6 +45,8 @@ use Unified\SsoClient\Metrics\Metrics;
 use Unified\SsoClient\Metrics\Resolvers\EloquentMetricContextResolver;
 use Unified\SsoClient\Security\Listeners\RecordAuthenticationSecurityEvents;
 use Unified\SsoClient\Security\SecurityEvents;
+use Unified\SsoClient\Sentry\SentryContext;
+use Unified\SsoClient\Sentry\TagSentryOnAuthenticated;
 use Unified\SsoClient\Trial\Contracts\TrialMirrorCleanupPolicy;
 use Unified\SsoClient\Trial\DefaultTrialMirrorCleanupPolicy;
 
@@ -165,6 +168,7 @@ class SsoServiceProvider extends ServiceProvider
         $this->app->singleton(Metrics::class);
         $this->app->singleton(AiUsage::class);
         $this->app->singleton(SecurityEvents::class);
+        $this->app->scoped(SentryContext::class);
 
         // Assistant tools: the app binds the contract itself or names the
         // class in config; with neither the catalog route answers empty.
@@ -280,6 +284,8 @@ class SsoServiceProvider extends ServiceProvider
             Event::subscribe(RecordAuthenticationSecurityEvents::class);
         }
 
+        $this->registerSentryContext();
+
         $this->callAfterResolving(Schedule::class, function (Schedule $schedule): void {
             $this->scheduleMasterDataResync($schedule);
         });
@@ -308,6 +314,7 @@ class SsoServiceProvider extends ServiceProvider
         $router->aliasMiddleware('metrics.session', Metrics\Middleware\TrackSessionMetric::class);
         $router->aliasMiddleware('sso.security-headers', Middleware\SecurityHeaders::class);
         $router->aliasMiddleware('sso.release-channel', Middleware\RouteToReleaseChannel::class);
+        $router->aliasMiddleware('sso.sentry-context', Middleware\TagSentryContext::class);
 
         // Auto-register the session-actions middleware in the `web` group
         // so every authenticated route in every consuming app picks up
@@ -322,12 +329,37 @@ class SsoServiceProvider extends ServiceProvider
         // an impersonation's company change is in the session before it
         // reads the selected agency. It does nothing until SSO sends a
         // launch parameter or the app configures a beta deployment.
+        //
+        // The Sentry tagger also goes after the session actions, for the same
+        // reason; it does nothing in an app without Sentry.
         $kernel = $this->app->make(HttpKernel::class);
         if (method_exists($kernel, 'appendMiddlewareToGroup')) {
             $kernel->appendMiddlewareToGroup('web', Middleware\EnforceSsoSessionActions::class);
+            $kernel->appendMiddlewareToGroup('web', Middleware\TagSentryContext::class);
             $kernel->appendMiddlewareToGroup('web', Middleware\PurgeLegacyApexCookies::class);
             $kernel->appendMiddlewareToGroup('web', Middleware\RouteToReleaseChannel::class);
         }
+    }
+
+    /**
+     * Sentry events carry the SSO user id, the agency's SSO id, the app slug
+     * and the release channel (see SentryContext). App and channel are set
+     * once everything has booted, so sentry-laravel's hub exists and every
+     * job and command carries them; the person and agency are set per request
+     * by the web-group middleware and, for stacks that skip the group
+     * (Filament panels) or sign someone in later, on Authenticated.
+     */
+    protected function registerSentryContext(): void
+    {
+        if (! SentryContext::available()) {
+            return;
+        }
+
+        $this->app->booted(function (): void {
+            $this->app->make(SentryContext::class)->applyGlobal();
+        });
+
+        Event::listen(Authenticated::class, TagSentryOnAuthenticated::class);
     }
 
     /**

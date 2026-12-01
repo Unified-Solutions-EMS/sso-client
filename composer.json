@@ -14,7 +14,11 @@
     "require-dev": {
         "orchestra/testbench": "^9.0|^10.0",
         "phpunit/phpunit": "^10.5|^11.0",
-        "laravel/pint": "^1.0"
+        "laravel/pint": "^1.0",
+        "sentry/sentry": "^4.10"
+    },
+    "suggest": {
+        "sentry/sentry-laravel": "Tags every Sentry event with the SSO user, agency, app slug and release channel"
     },
     "autoload": {
         "psr-4": {

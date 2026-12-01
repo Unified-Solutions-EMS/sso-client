@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Unified\SsoClient\Contracts\AssistantToolProvider;
 use Unified\SsoClient\Security\SecurityEvents;
+use Unified\SsoClient\Sentry\SentryContext;
 
 /**
  * Turns the SSO identity on an internal assistant request into the local
@@ -20,7 +21,7 @@ use Unified\SsoClient\Security\SecurityEvents;
  */
 class AssistantActorResolver
 {
-    public function __construct(private SecurityEvents $security) {}
+    public function __construct(private SecurityEvents $security, private SentryContext $sentry) {}
 
     /**
      * Null when this app has no local company or user for those ids (not
@@ -51,8 +52,9 @@ class AssistantActorResolver
     }
 
     /**
-     * Sign the user in for this request, hydrate the company's roles and
-     * select the tenant, then give the provider its say.
+     * Sign the user in for this request, hydrate the company's roles, select
+     * the tenant and tag Sentry with both SSO ids, then give the provider its
+     * say.
      */
     public function prepare(AssistantActor $actor, ?AssistantToolProvider $provider): void
     {
@@ -63,6 +65,8 @@ class AssistantActorResolver
         }
 
         session(['selected_company_id' => $actor->company->getKey()]);
+
+        $this->sentry->applyForActor($actor);
 
         if ($provider instanceof PreparesAssistantActor) {
             $provider->prepare($actor);

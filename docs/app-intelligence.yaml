@@ -1,248 +1,1007 @@
 # sso-client — agent-oriented application intelligence.
 #
-# For support/triage agents, not customers. See /Sites/.claude/skills/app-intelligence.
+# For the research agent and the tracker's intake, not customers. See
+# /Sites/.claude/skills/app-intelligence.
 # Validate with: php /Sites/scripts/validate-app-intelligence.php /Sites/sso-client
 
 app: sso-client
 name: SSO Client (shared package)
 purpose: >
   Not an app a customer opens. It is the shared component installed inside every
-  Unified product that handles signing in, keeping the session alive, syncing who
-  the user is and what they can do, and reporting usage back. When it
-  misbehaves the customer experiences it as a fault in whichever app they happened
-  to be using.
+  Unified product that signs people in, keeps their session alive, copies who
+  they are, which agencies they belong to and what role they hold into the app,
+  mounts the Assistant drawer, receives SSO's change notices, mirrors the
+  agency lists kept in SSO Settings, and reports usage and security signals back
+  to SSO. When it misbehaves the customer experiences it as a fault in whichever
+  app they happened to be using.
 hosting: package
 depends_on: [sso]
 primary_users: [nobody directly — every app depends on it]
 note: >
-  CRITICAL FOR TRIAGE. The symptoms below arrive named after the wrong app: "CAD
-  keeps logging me out", "Billing shows the wrong agency", "Fire says I have no
-  access". If a customer reports one of these in ONE app, it is usually that
-  app's setup. If they report it in SEVERAL apps, or it started for everyone at
-  once, the cause is almost certainly here rather than in any product. Ask which
-  apps are affected before filing anything.
+  CRITICAL FOR TRIAGE. Symptoms from this package arrive named after the wrong
+  app: "CAD keeps logging me out", "Billing shows the wrong agency", "Fire says I
+  have no access", "the Assistant button is gone in HR". The package is the same
+  code in every app, but each app installs it separately, at its own version,
+  with its own settings. So: the same symptom in ONE app usually means that app's
+  setup or that app's package version; the same symptom in SEVERAL apps at once,
+  or starting for everyone at the same moment, points at the package itself or
+  at SSO. Always ask "which apps, and is it everyone or one person?" before
+  filing. A package change reaches an app only after that app updates the
+  package and deploys, so two apps can behave differently for weeks.
 
 capabilities:
   - id: sso-login
     name: "Signing in to an app"
-    aliases: [login loop, keeps redirecting, bounced back to login, can't get into the app, endless redirect]
+    aliases: [login loop, keeps redirecting, bounced back to login, can't get into the app, endless redirect, too many redirects, ERR_TOO_MANY_REDIRECTS, "We could not sign you in", sign in failed, single sign-on, SSO, OAuth, login page keeps coming back, stuck signing in, signed in but lands on dashboard instead of the link]
+    location: "Every app: the app's sign-in hands off to SSO and comes back through the app's /auth/sso/callback address"
     what_it_does: >
-      Hands a user from the central login into an individual app and establishes
-      their session there.
+      Sends the person to SSO to sign in, takes them back into the app, fetches
+      who they are from SSO, copies them and their agencies into the app (see
+      user-sync), signs them in locally and returns them to the page they were
+      trying to open. The callback address can be used once: a reload, back
+      button or tab restore of an already used callback starts a fresh sign-in
+      instead of failing. Two overlapping callbacks for one sign-in are settled
+      so only one redeems the code; the other quietly goes back through sign-in.
+      Short network blips or SSO server errors during the token exchange are
+      retried twice. If the callback fails three times in two minutes it stops
+      redirecting and shows a "We could not sign you in" page (HTTP 500) instead
+      of looping forever. A person whose agencies all give them "No access" to
+      this app gets the no-access page instead (see no-app-access).
     state: live
-    entry_points: [src/Http/SsoCallbackController.php, src/SsoClient.php]
+    who_can_use: "Anyone with an SSO account who is a member of at least one agency with a role in this app, or any Unified staff member"
+    set_up_by: "Unified staff"
+    preconditions:
+      - needs: "The app has its own SSO sign-in client (SSO_CLIENT_ID, SSO_CLIENT_SECRET, SSO_REDIRECT_URI) and SSO_BASE_URL pointing at SSO."
+        unmet_symptom: "Every person, every time, fails to sign in to that one app (other apps work)."
+      - needs: "The app can store a session between the trip out to SSO and the trip back (a working session store; sessions not kept in browser cookies, which overflow)."
+        unmet_symptom: "Sign-in loops for everyone in that app, then shows 'We could not sign you in' after three tries; the app log shows 'SSO callback: state mismatch'."
+      - needs: "The app has a shared cache all its servers can see (not a per-server array or file cache) for the one-time sign-in claim."
+        unmet_symptom: "No outage: the package falls back to the older uncoordinated behaviour, so occasional duplicate-sign-in noise reappears."
+    works_when: "The person lands on the page they asked for, signed in, with an agency selected."
+    entry_points: [routes/sso.php, src/Http/SsoCallbackController.php]
+    key_files: [src/SsoClient.php, src/SsoSessionState.php, src/SsoSingleFlight.php, resources/views/sign-in-failed.blade.php, config/sso.php]
+    data: [sessions, users, companies, company_user]
+    does_not_do:
+      - "It does not have its own username and password screen; passwords, two-step verification and the sign-in page itself all live in SSO."
+      - "It does not pick the agency by itself when the person belongs to several and SSO names none: an agency is selected only when SSO names one or the person has exactly one in this app."
     diagnostic_questions:
-      - "Which app, and does it happen in more than one?"
-      - "Do they reach the login screen, sign in, and then get sent back to it?"
-      - "One user or everyone at the agency?"
+      - "Which app, and does it happen in more than one app?"
+      - "Do they reach the SSO sign-in screen, sign in, and then get sent back to it?"
+      - "Do they end up on a page saying 'We could not sign you in'?"
+      - "One person or everyone at the agency? Everyone in one app points at that app's setup."
     known_causes:
       - >
-        A loop between the app and the login screen is the signature symptom of a
-        session that cannot be stored. It is an app configuration problem, not a
-        user problem — do not tell the customer to clear their cookies and close
-        the ticket.
+        A loop between the app and SSO is the signature of a session the app
+        cannot store (the state written before the trip to SSO is gone when the
+        person comes back). It is that app's configuration, not the person's
+        browser: do not close the ticket with "clear your cookies".
       - >
-        Apps hosted on Vapor must be configured to store sessions in the database
-        with their own cookie name. Without that the session payload is too large
-        and every sign-in loops.
-    related: ["sso:signing-in", "sso-client:session-freshness"]
+        "We could not sign you in" after a few seconds of bouncing means the
+        loop breaker tripped after three failures in two minutes. The cause is
+        in the app's log or Sentry; one known cause is two local agency rows
+        holding the same SSO or legacy link (reported to Sentry as a company
+        link collision; the sign-in itself now skips the stamp and continues).
+      - >
+        A duplicate or replayed callback (reload, back button, iOS tab restore,
+        an expired code) is handled silently by sending the person back through
+        sign-in; it is not a fault and is no longer reported to Sentry.
+    related: ["sso:signing-in", "sso-client:session-freshness", "sso-client:no-app-access", "sso-client:user-sync"]
 
-  - id: user-sync
-    name: "User and company sync"
-    aliases: [wrong agency, can't see my agency, agency missing, my name is wrong in this app, new user can't get in]
+  - id: no-app-access
+    name: "You don't have access to {App}"
+    aliases: [no access, "You don't have access", "Your account is not set up to use", access denied, "403", can't open this app, app not in my list, kicked out of the app, removed from app]
+    location: "A plain page shown by the app itself, with a 'Back to your dashboard' link to SSO"
     what_it_does: >
-      Copies who the user is, which agencies they belong to and what they are
-      called into each app when they sign in, so the app does not have to ask
-      centrally on every request.
+      Shown when SSO says the person belongs to one or more agencies but every
+      one of them has set them to "No access" for this app. Shown at sign-in,
+      and also mid-session: SSO is re-checked every few seconds, so a person
+      whose access to this app is removed everywhere is signed out of this app
+      and shown the same page (background requests get a 403). Their membership
+      rows in this app are removed. The page reads "Your account is not set up
+      to use {App}. Ask your agency administrator to give you access in
+      Settings, then try again." Unified staff are never shown it.
     state: live
-    entry_points: [src/SsoUserSynchronizer.php, src/Http/SsoCallbackController.php]
+    who_can_use: "Shown to any non-staff person whose agencies give them no role in this app"
+    set_up_by: "The agency"
+    set_up_where: "SSO > Settings (the agency's user manager, per-app role)"
+    entry_points: [src/Http/SsoCallbackController.php, src/Middleware/EnsureSsoSessionIsFresh.php]
+    key_files: [resources/views/no-access.blade.php, src/SsoUserSynchronizer.php, tests/Feature/NoAppAccessTest.php]
+    does_not_do:
+      - "It is not a bug page and does not loop; nothing to fix in the app. The fix is giving the person a role for that app in SSO."
+      - "It does not apply to Unified staff, who reach every app on their staff role alone."
     diagnostic_questions:
-      - "Is the agency missing in one app or in all of them?"
-      - "Has the user signed into that specific app since the change was made?"
-      - "Was the user or agency changed centrally recently?"
+      - "What role does the person have for THIS app in each of their agencies? Roles are per app."
+      - "Was their access to this app changed recently by an agency administrator?"
+      - "Do they belong to more than one agency? The page only appears when ALL of them say No access."
     known_causes:
+      - "The agency set the person to No access for this app in every agency they belong to. Expected behavior."
       - >
-        Changes made centrally reach an app when the user next signs into THAT
-        app. A user who has not logged into an app since a change will still see
-        the old state. This is expected and is usually the whole answer.
-      - >
-        A brand new user may not exist inside an app at all until their first
-        sign-in there. SSO's nightly roster reconcile re-sends anyone an app
-        is missing (people with a role in that app at an active agency), so a
-        gap left by an app outage closes within a day.
-    related: ["sso:user-management", "sso:company-switching"]
-
-  - id: role-sync
-    name: "Roles and permissions"
-    aliases: [no access, permission denied, can't do something I should, role not applying, admin but not admin]
-    what_it_does: >
-      Applies the role a user has been given for a particular app and agency, so
-      the app knows what they are allowed to do.
-    state: live
-    entry_points: [src/Concerns/SyncsCompanyRoles.php]
-    diagnostic_questions:
-      - "What role are they supposed to have in THAT app? Roles are per app."
-      - "Did this start after switching agency, or after someone impersonated them?"
-      - "Have they signed out and back in since the role was given?"
-    known_causes:
-      - >
-        Roles are per app AND per agency. Being an admin in HR does not make
-        someone an admin in CloudPCR. Check the role for the specific app before
-        treating it as a bug.
-      - >
-        Permissions can be stale straight after switching agency or ending an
-        impersonation session. Signing out and back in is a legitimate first
-        check here rather than a brush-off.
-    related: ["sso:user-management", "sso:staff-roles"]
+        When only the selected agency was set to No access (they still have
+        access through another agency), they are not shown this page: they are
+        signed out of the app on their next click and SSO signs them back in
+        under an agency they can still use.
+    related: ["sso-client:role-sync", "sso:user-management"]
 
   - id: session-freshness
     name: "Staying signed in"
-    aliases: [logged out again, session expired, keeps signing me out, have to log in every time]
+    aliases: [logged out again, session expired, keeps signing me out, have to log in every time, kicked out mid shift, signed out randomly, session timeout, logged out while charting]
     what_it_does: >
-      Periodically re-checks that a user's session is still valid and that
-      nothing about their access has changed since they signed in.
+      On pages protected by the package's session check, re-checks the
+      person's SSO token with SSO at most every 5 seconds, refreshes it when it
+      ages out, and confirms SSO still names the same person. If SSO says the
+      token is no longer valid and a refresh fails, the person is sent back
+      through SSO sign-in (which signs them straight back in when their SSO
+      session is still alive). A short SSO or network outage does not sign
+      anyone out for 5 minutes after the last good check. Parallel requests
+      that all need a token refresh at once share one refresh, so a busy page
+      no longer signs the person out over a token another request just used.
     state: live
+    who_can_use: "Everyone signed in"
+    set_up_by: "Nobody, always on"
     entry_points: [src/Middleware/EnsureSsoSessionIsFresh.php, src/SsoSessionState.php]
+    key_files: [src/SsoSingleFlight.php, src/SsoClient.php, config/sso.php, tests/Feature/SsoRefreshSingleFlightTest.php]
+    does_not_do:
+      - "It does not decide how long an idle session lasts in the app; that is each app's own session setting."
+      - "It does not keep someone signed in after they signed out of SSO: a sign-out in SSO ends the app session within seconds (see sign-out)."
     diagnostic_questions:
-      - "How often — once a day, or constantly?"
-      - "Which app, and does it happen in others?"
-      - "Are they on a shared device, or switching between agencies?"
+      - "How often: once after a long idle, or several times an hour?"
+      - "Which app, and does it happen in others too?"
+      - "Did they (or someone on the same computer) sign out of SSO or another app just before?"
+      - "Are they on a shared device, or switching between agencies or being impersonated?"
     known_causes:
-      - "Being signed out roughly once a day is the session expiring normally."
       - >
-        Being signed out constantly, or in a loop, is a configuration problem in
-        that app rather than normal expiry.
-    related: ["sso-client:sso-login"]
+        Signing out of SSO, or out of any app (every app's Sign out goes through
+        SSO), ends the session in every app. On a shared computer one person's
+        sign-out signs the other out everywhere.
+      - >
+        Being signed out constantly in ONE app while others are fine is that
+        app's configuration (sessions not stored, or a cache the app's servers
+        do not share).
+      - >
+        Before 2026-11-28 one SSO sign-out could cost an extra sign-in in every
+        app the person opened afterwards (each app re-sent them to SSO's
+        sign-out). Fixed in the package (351b99f); an app that has not updated
+        the package still behaves the old way.
+    related: ["sso-client:sso-login", "sso-client:sign-out"]
 
-  - id: pending-actions
-    name: "Forced prompts after sign-in"
-    aliases: [asked to accept something, stuck on a prompt, can't get past a screen after login]
+  - id: sign-out
+    name: "Sign out (and sign-out from SSO reaching every app)"
+    aliases: [sign out, log out, logout not working, signed out of everything, signed out of every app, still signed in after logout, sign out everywhere, logged out when I opened another app]
     what_it_does: >
-      Makes a user complete something required centrally — accepting terms,
-      setting a password — before they can use the app.
+      The app's Sign out ends the app session and sends the browser to SSO's
+      sign-out, which signs the person out of SSO. SSO then tells every app
+      (user.logged_out); each app ends that person's session on their next
+      click and sends them back through SSO sign-in. Since 2026-11-28 that
+      bounce only ends the app's own session and never calls SSO's sign-out
+      again. An instruction older than the person's latest sign-in is ignored,
+      and an unapplied one expires after 15 minutes.
     state: live
-    entry_points: [src/Middleware/EnforceSsoSessionActions.php, src/Http/SsoActionController.php]
+    who_can_use: "Everyone signed in"
+    set_up_by: "Nobody, always on"
+    entry_points: [src/Http/SsoCallbackController.php, src/Middleware/EnforceSsoSessionActions.php]
+    key_files: [src/Http/SsoWebhookController.php, src/Models/SsoSessionAction.php, tests/Feature/SessionActionsTest.php]
+    data: [sso_session_actions]
+    removed:
+      - "A forced sign-out going through SSO's own sign-out page: removed 2026-11-28 (351b99f). It ended any newer SSO session and made each app ask the person to sign in again."
     diagnostic_questions:
-      - "What does the prompt actually say?"
-      - "Does completing it let them through, or does it reappear?"
+      - "Did they press Sign out, or were they signed out without doing anything?"
+      - "How many apps did they have open, and did each one ask them to sign in again?"
     known_causes:
-      - "A prompt that reappears after completion is a real defect. A prompt that appears once is working as intended."
+      - "Being signed out of every app after pressing Sign out in one is by design: one sign-in, one sign-out."
+      - "Repeated sign-ins, one per app, right after a sign-out: that app has a package version from before 2026-11-28."
+    related: ["sso-client:session-freshness", "sso-client:impersonation"]
+
+  - id: device-revoked
+    name: "Revoking a device ends that person's sessions"
+    aliases: [revoke device, lost tablet, stolen device, remove device, device removed still signed in, kick a device off]
+    what_it_does: >
+      When an agency revokes a device in SSO, SSO tells each app the user the
+      device belonged to. The app ends that user's sessions: on apps that store
+      sessions in the database it deletes them outright, and on every app it
+      queues a sign-out applied on the user's next click. Other people's
+      sessions are untouched.
+    state: live
+    who_can_use: "Triggered by whoever revokes the device in SSO"
+    set_up_by: "Nobody, always on"
+    entry_points: [src/Http/SsoWebhookController.php]
+    key_files: [tests/Feature/DeviceRevokedWebhookTest.php]
+    does_not_do:
+      - "It ends every session that user has in the app, not only the one on the revoked device."
+      - "There is no device lock in this package: a revoked device is not blocked from signing in again by the package itself."
+    diagnostic_questions:
+      - "Was the device revoked in SSO, and when? The sign-out lands on the user's next click in each app."
+    related: ["sso:device-authorization"]
+
+  - id: impersonation
+    name: "Impersonation reaching the apps"
+    aliases: [impersonate, log in as user, see what the user sees, support login as customer, wrong agency after impersonation, stuck as another user, can't stop impersonating]
+    what_it_does: >
+      When Unified staff impersonate someone from SSO, SSO tells each app; the
+      app switches the impersonated person's session to the named agency and
+      loads their roles for it on the next click. When impersonation ends, the
+      impersonated person's sessions in each app are signed out on the next
+      click so the browser comes back as the right person.
+    state: live
+    who_can_use: "Unified staff (impersonation is started from SSO's staff area)"
+    set_up_by: "Nobody, always on"
+    entry_points: [src/Http/SsoWebhookController.php, src/Middleware/EnforceSsoSessionActions.php]
+    key_files: [src/Models/SsoSessionAction.php]
+    data: [sso_session_actions]
+    diagnostic_questions:
+      - "Was the staff member impersonating when the problem appeared, or had they just stopped?"
+      - "Which agency did the app show, and which one did they impersonate into?"
+    known_causes:
+      - "The agency switch and the sign-out after impersonation apply on the NEXT click in each app, not instantly."
+      - "An impersonation start for a person or agency the app has never seen is skipped; the person must exist in that app first."
+    related: ["sso:impersonation", "sso-client:sign-out"]
+
+  - id: user-sync
+    name: "User and agency membership sync"
+    aliases: [wrong agency, can't see my agency, agency missing, my name is wrong in this app, new user can't get in, user not in this app, person missing from roster, removed user still shows, left the agency but still has access, duplicate user]
+    what_it_does: >
+      Keeps each app's copy of a person and their agency memberships in step
+      with SSO. Runs at every sign-in (from SSO's answer about the person) and
+      whenever SSO sends a change: a new or updated person arrives as
+      user.created / user.updated with their full agency list and this app's
+      role in each, and a deleted person as user.deleted (the local user is
+      deleted). Memberships in SSO-linked agencies that SSO no longer lists are
+      removed; agencies the app created on its own (not linked to SSO) are left
+      alone. Agencies are matched by SSO id, then legacy tenant id, then name.
+      Agencies where the person has "No access" to this app are left out.
+    state: live
+    who_can_use: "Applies to every person; changes are made in SSO by agency administrators or Unified staff"
+    set_up_by: "Nobody, always on"
+    direction: receives
+    entry_points: [src/SsoUserSynchronizer.php, src/Http/SsoWebhookController.php]
+    key_files: [src/Concerns/PrunesStaleCompanyMemberships.php, src/Contracts/SsoUserSynchronizerContract.php, src/Exceptions/CompanyLinkCollisionException.php, tests/Feature/MembershipPruneTest.php]
+    data: [users, companies, company_user]
+    does_not_do:
+      - "Phone numbers, names and email are edited in SSO only; an app does not send them back."
+      - "It does not merge two local agency rows that claim the same SSO agency; that is reported for a person to merge."
+    diagnostic_questions:
+      - "Is the person or agency missing in one app or in all of them?"
+      - "Has the person signed into that specific app since the change? (Normally not needed: SSO's change notice applies at once.)"
+      - "Is the person set to No access for this app in that agency?"
+      - "Was the person or agency changed centrally recently?"
+    known_causes:
+      - >
+        A change made in SSO is sent to every app straight away; if one app
+        missed it (the app was down, or the change notice failed), the person's
+        next sign-in to that app fixes it, and SSO's nightly roster check
+        re-sends people an app is missing (see roster-reconcile).
+      - >
+        A person with No access to this app in an agency is deliberately not a
+        member of that agency in this app.
+      - >
+        Two local agency rows that both claim the same SSO agency or legacy id:
+        the sign-in keeps working, the link is not stamped, and an error goes to
+        Sentry for someone to merge the rows.
+    related: ["sso:user-management", "sso:company-switching", "sso-client:roster-reconcile", "sso-client:sso-webhooks"]
+
+  - id: role-sync
+    name: "Roles and permissions per app"
+    aliases: [no access, permission denied, can't do something I should, role not applying, admin but not admin, button missing, menu item missing, role change not working, made admin but nothing changed, app role, per-app role, permissions wrong after switching agency]
+    what_it_does: >
+      Applies the role a person holds for THIS app in each agency, so the app's
+      own permission checks answer correctly. Roles come from SSO at sign-in
+      and from SSO's change notices. Since 2026-11-23 a role change (or being
+      set to No access) takes effect on the person's next click in every open
+      session, without signing out: the app reloads their roles for the
+      selected agency before the page runs; for No access to the selected
+      agency it signs them out of this app only and SSO signs them back in
+      under another agency they can use, or shows the no-access page. A change
+      for an agency they do not have selected is picked up when they switch to
+      it. What each role is allowed to do is decided by each app, not here.
+    state: live
+    who_can_use: "Roles are assigned by agency administrators (or Unified staff) in SSO"
+    set_up_by: "The agency"
+    set_up_where: "SSO > Settings (the agency's user manager, one role per app)"
+    direction: receives
+    entry_points: [src/Concerns/SyncsCompanyRoles.php, src/Middleware/EnforceSsoSessionActions.php]
+    key_files: [src/Http/SsoWebhookController.php, src/SsoUserSynchronizer.php, tests/Feature/RoleChangeTakesEffectTest.php, tests/Feature/RoleRemovalWebhookTest.php]
+    data: [company_user_roles, model_has_roles, sso_session_actions]
+    does_not_do:
+      - "It does not define what a role can do; each app maps role names to permissions in its own code."
+      - "Being an administrator in one app does not make someone an administrator in another; roles are per app and per agency."
+    diagnostic_questions:
+      - "What role do they have for THAT app in THAT agency in SSO?"
+      - "Has the person clicked anything in the app since the change? It applies on the next click."
+      - "Is the app's package up to date? Apps on a package from before 2026-11-23 apply a role change only at the next sign-in or agency switch."
+      - "Do they have the app open on two different agencies at once?"
+    known_causes:
+      - "Roles are per app AND per agency. Check the role for that specific app before treating it as a bug."
+      - >
+        A person with the same app open under two different agencies shares one
+        set of loaded roles in that app (whichever agency was loaded last);
+        the role checks that read the agency directly are always right.
+      - >
+        In some React apps a role-based menu item can show one click late after
+        a change; the page guards themselves are current.
+      - "An app on an older package: a role change waits for the next sign-in or agency switch."
+    related: ["sso:user-management", "sso-client:staff-roles", "sso-client:no-app-access"]
+
+  - id: staff-roles
+    name: "Recognizing Unified staff in every app"
+    aliases: [staff access, global admin, liaison, support role, admin panel access, /admin, can't reach admin, staff locked out, staff role]
+    what_it_does: >
+      Copies a person's Unified staff roles from SSO into every app (at sign-in
+      and when SSO announces a change), so each app can tell staff from agency
+      users by role rather than by email address. Staff are never refused by
+      the "No access" gate and see every agency they belong to.
+    state: live
+    who_can_use: "Unified staff only"
+    set_up_by: "Unified staff"
+    direction: receives
+    entry_points: [src/Concerns/SyncsCompanyRoles.php]
+    key_files: [src/SsoUserSynchronizer.php, src/Http/SsoWebhookController.php, database/migrations/2026_06_06_000000_add_staff_roles_to_users_table.php]
+    data: [users.staff_roles]
+    does_not_do:
+      - "A staff role does not let staff see another agency's data inside an app's normal pages; it only opens the app's staff area."
+    diagnostic_questions:
+      - "Which staff role does the person hold in SSO, and which app's staff area are they trying to reach?"
+    known_causes:
+      - "A staff role change is effective on the person's next request; no sign-out needed."
+      - "An app whose users table lacks the staff_roles column ignores staff roles until it migrates."
+    related: ["sso:staff-roles"]
+
+  - id: roster-reconcile
+    name: "Nightly roster check (who this app is missing)"
+    aliases: [missing users, roster out of sync, user never arrived, people missing from crew list, sync users, heal roster]
+    what_it_does: >
+      Answers SSO's nightly roster check: given an agency, it lists the SSO ids
+      of the people this app has as members. SSO compares that with its own
+      list and re-sends any person the app is missing. A person the app
+      soft-deleted still counts as present and is not re-created. An agency the
+      app does not have answers "not provisioned".
+    state: live
+    who_can_use: "Automatic, SSO only (internal key)"
+    set_up_by: "Nobody, always on"
+    direction: both
+    entry_points: [src/Http/RosterMembersController.php, routes/sso.php]
+    key_files: [tests/Feature/RosterMembersEndpointTest.php]
+    does_not_do:
+      - "There is no 'sync users' command in the package; the heal is driven from SSO."
+      - "It sends ids only, never names."
+    diagnostic_questions:
+      - "Was the person added in SSO more than a day ago? The nightly check should have filled the gap."
+    known_causes:
+      - "An app on a package without this endpoint answers 'not found' and SSO skips it, so gaps there wait for the person's first sign-in."
+    related: ["sso-client:user-sync"]
+
+  - id: agency-details-sync
+    name: "Agency name, status, modules and release copied from SSO"
+    aliases: [agency name wrong, old agency name, agency not active, modules missing, feature not turned on, enabled modules, agency still trial in this app]
+    what_it_does: >
+      Copies agency details SSO owns into each app's agency row: the name and
+      time zone (company.updated and every sign-in), the enabled modules at
+      sign-in (only for apps that store them), the active status when SSO
+      activates an agency (company.activated), and which release, stable or
+      beta, the agency is on in this app.
+    state: live
+    who_can_use: "Applies to every agency"
+    set_up_by: "Nobody, always on"
+    direction: receives
+    entry_points: [src/Http/SsoWebhookController.php, src/SsoUserSynchronizer.php]
+    data: [companies]
+    does_not_do:
+      - "A change to enabled modules alone is not applied from SSO's notice; it reaches the app at the next sign-in or agency update."
+    diagnostic_questions:
+      - "Is the name or module wrong in one app or in all of them?"
+      - "Has anyone signed in to that app since the change?"
+    known_causes:
+      - "Module changes land at the next sign-in to that app, not instantly."
+    related: ["sso-client:company-timezone-sync", "sso-client:release-channels"]
 
   - id: company-timezone-sync
     name: "Company timezone"
-    aliases: [wrong time, times are off, timezone wrong, hours out by one, wrong date on a record]
+    aliases: [wrong time, times are off, timezone wrong, hours out by one, wrong date on a record, time zone setting, change timezone]
     what_it_does: >
-      Copies the agency's timezone from the centre into each app, so times display
-      consistently everywhere.
+      Copies the agency's time zone from SSO into each app, at sign-in and when
+      SSO announces an agency change, so times display consistently.
     state: live
-    entry_points: [src/SsoUserSynchronizer.php]
+    who_can_use: "Applies to every agency"
+    set_up_by: "The agency"
+    direction: receives
+    entry_points: [src/SsoUserSynchronizer.php, src/Http/SsoWebhookController.php]
+    does_not_do:
+      - "Apps have no time zone setting of their own, and a request to add one is wrong by design; change it in SSO."
     diagnostic_questions:
       - "Is the time wrong in one app or in several?"
-      - "How far out — a whole number of hours, or something odd?"
-      - "Has the agency's timezone been set centrally?"
+      - "How far out: a whole number of hours, or something odd?"
+      - "Is the agency's time zone set correctly in SSO?"
     known_causes:
-      - >
-        Timezone is set ONCE centrally and pushed to every app. Apps must not have
-        their own timezone setting, so a request to add one is wrong by
-        construction.
-      - >
-        Times out by exactly one hour around a daylight-saving change are a
-        different class of problem from times out by several hours.
+      - "An app whose agency table has no time zone column ignores it; that app shows times its own way."
+      - "Times out by exactly one hour around a daylight-saving change are a different class of problem from times out by several hours."
     related: ["sso:company-preferences"]
+
+  - id: sso-webhooks
+    name: "Receiving changes from SSO"
+    aliases: [changes not arriving, sync not working, webhook failed, app didn't get the update, nothing is syncing, provisioning, change in SSO not showing in app]
+    what_it_does: >
+      The one address in every app where SSO delivers change notices (people,
+      agencies, roles, staff roles, impersonation, sign-outs, device revokes,
+      trial sample data, CAD legacy migration, and every agency list kept in
+      SSO Settings). Each delivery is signed by SSO and checked. Notices the
+      app does not know are acknowledged and ignored, so SSO can add new ones.
+    state: live
+    who_can_use: "SSO only (signed deliveries)"
+    set_up_by: "Unified staff"
+    direction: receives
+    preconditions:
+      - needs: "The app's shared signing secret (SSO_WEBHOOK_SECRET) matches what SSO has for that app."
+        unmet_symptom: "Every change from SSO to that one app is refused (403 'Invalid signature'), so names, roles, sign-outs and lists stop updating there until people sign in again; other apps are fine. Recorded as a webhook.signature_failed security event."
+    entry_points: [src/Http/SsoWebhookController.php, routes/sso.php]
+    key_files: [src/Http/Concerns/VerifiesSsoWebhookSignature.php, src/MasterData/MasterDataWebhookHandler.php, tests/Feature/SsoWebhookUnknownEventTest.php]
+    diagnostic_questions:
+      - "One app or all of them? One app points at that app's secret or that app being down."
+      - "Does a fresh sign-in to the app fix it? If yes, the change notice was missed."
+    known_causes:
+      - "Wrong secret in one app: every delivery to it fails with 403."
+      - "A handler that errors answers 500 'Handler failed'; SSO records the delivery as failed."
+    related: ["sso-client:user-sync", "sso-client:shared-lists-mirror"]
 
   - id: agency-status
     name: "Cross-app agency status"
-    aliases: [is this agency set up, does this customer have this app, agency status]
+    aliases: [is this agency set up, does this customer have this app, agency status, customer overview, which apps does the agency use, last activity, active users]
     what_it_does: >
-      A shared endpoint every app exposes so the centre can ask "what is the state
-      of this agency inside your app?" Used to build a single view of a customer
-      across all products.
+      A shared internal address every app answers so SSO can ask "what is the
+      state of this agency in your app?": whether it is active, last activity,
+      active users in 30 days, app version, health, which apps it depends on,
+      and app-specific details. SSO combines the answers into one view of a
+      customer for staff and the Assistant.
     state: live
+    who_can_use: "SSO only (internal key); the result is for Unified staff"
+    set_up_by: "Unified staff"
+    direction: sends
+    preconditions:
+      - needs: "The app has written and registered its own status provider."
+        unmet_symptom: "That app answers with a server error instead of a status, so it is missing from SSO's combined view."
     entry_points: [src/Http/AgencyStatus/AgencyStatusController.php, src/Contracts/AgencyStatusProvider.php]
+    key_files: [src/Http/AgencyStatus/AgencyStatusResponse.php, src/Http/AgencyStatus/AgencyStatusHealth.php]
     diagnostic_questions:
       - "Is this a staff question about a customer's setup rather than a customer-reported fault?"
     known_causes:
+      - "An app reporting an agency as not present is a normal answer: that customer has no presence in that app."
+      - "An app whose status code fails answers 500 with health 'down' and 'Internal error computing status'."
+
+  - id: central-settings
+    name: "App settings edited from SSO Settings"
+    aliases: [settings page, central settings, app settings in SSO, setting not saving, setting won't change, set it up for me, setup assistant settings]
+    what_it_does: >
+      Lets SSO's central Settings page (and the Assistant's setup plans) read
+      and change an app's agency settings. The app lists its settings; SSO
+      shows them, and each change is checked before the app saves it, with a
+      per-setting answer: saved, invalid (with a message), blocked (with a
+      reason) or unknown. Passwords and integration tokens are never shown
+      back, only whether one is set. Lists of rows (such as CloudPCR's
+      Non-Agency Crew) can be added to and edited, never deleted from here.
+    state: live
+    who_can_use: "Agency administrators in SSO (and the Assistant, approved by an administrator)"
+    set_up_by: "The agency"
+    set_up_where: "SSO > Settings"
+    direction: both
+    entry_points: [routes/settings.php, src/Settings/Http/SettingsController.php, src/Contracts/SettingsProvider.php]
+    key_files: [src/Settings/SettingsSchema.php, src/Settings/SettingsPatchValidator.php, src/Settings/Http/UpdateSettingsRequest.php]
+    does_not_do:
+      - "An app that has not listed its settings shows none in SSO (it answers 'not supported'), which is normal."
+      - "It never deletes a row from a settings list; turning a row off is the app's own on/off column, if it has one."
+    diagnostic_questions:
+      - "Which app and which setting? Was the answer 'invalid', 'blocked' or did the setting not appear at all?"
+    known_causes:
+      - "A setting that does not appear: that app does not offer it through SSO yet."
+      - "'Blocked' comes from the app's own rule (for example a setting that requires another to be on)."
+    related: ["sso:company-preferences"]
+
+  - id: shared-lists-mirror
+    name: "Agency lists from SSO Settings (mirrors)"
+    aliases: [facilities list, hospitals list, destinations, vehicles list, units, unit/resource, stations, locations, divisions, qualifications, medications, formulary, procedures, personnel, crew roster, other agencies, mutual aid agencies, contacts, devices, monitors, agency information, demographics, state configuration, rotations, shift pattern, "Edit in Settings", list not updating, facility missing, vehicle missing, can't edit list in app]
+    location: "Edited in SSO Settings (pages such as /system/facilities, /system/vehicles, /system/locations, /system/units, /system/rotations, /system/qualifications, /system/agency, /system/contacts, /system/devices, /system/state-configuration, /system/other-agencies); each app shows a read-only copy"
+    what_it_does: >
+      SSO keeps one copy of each agency list and every app that uses the list
+      holds a read-only copy kept current by SSO's change notices, sign-in, and
+      a nightly re-pull at 03:15 for every list the app has turned on. Lists:
+      qualifications, divisions, locations, vehicles, facilities, medications,
+      procedures, personnel, agency information, contacts, devices, state
+      configurations, units, rotations and other agencies. Each list is turned
+      on per app, one at a time, when that app moves its editor to SSO; until
+      then the app keeps its own list and SSO's notices for it are ignored.
+      Rows SSO turns off or stops listing are turned off in the app, never
+      deleted (rotations' blocks and assignments are the exception: they are
+      removed). Several deliveries for the same agency and list are applied
+      one at a time and retried on a database deadlock.
+    state: live
+    who_can_use: "Lists are edited by agency administrators in SSO Settings; apps show them read-only"
+    set_up_by: "Unified staff"
+    set_up_where: "Each app's settings (one switch per list, SSO_MASTER_DATA_*), after the app's list is sent to SSO"
+    direction: both
+    options: [qualifications, divisions, locations, vehicles, facilities, medications, procedures, personnel, agency, contacts, devices, state_configurations, units, rotations, other_agencies]
+    preconditions:
+      - needs: "That list is turned on in that app (and its storage was added) after the app's own list was sent to SSO."
+        unmet_symptom: "Edits in SSO Settings do not show up in that app; the app still has its own editor for that list."
+      - needs: "SSO_BASE_URL and the internal key are right in the app."
+        unmet_symptom: "The nightly re-pull and the first fill fail; lists drift until fixed."
+    entry_points: [src/MasterData/MasterDataWebhookHandler.php, src/MasterData/MasterDataRegistry.php, src/MasterData/MasterDataClient.php]
+    key_files: [src/MasterData/CatalogMirror.php, src/MasterData/ProjectedMirror.php, src/MasterData/Personnel/PersonnelMirror.php, src/MasterData/Devices/DeviceWriteThrough.php, src/MasterData/OtherAgencies/OtherAgencyMirror.php, src/Settings/SettingEntity.php, config/sso.php]
+    does_not_do:
+      - "Apps do not edit a mirrored list in place; their pages link to SSO Settings ('Edit in Settings')."
+      - "It does not delete facilities, vehicles, locations or people from an app when SSO removes them; they are turned off so old charts and records keep their references."
+      - "Payers are not a shared list here."
+    diagnostic_questions:
+      - "Which list and which app? Each list is switched on per app."
+      - "Was the change made in SSO Settings or inside the app?"
+      - "Is the row missing, or present but turned off?"
+      - "Did the change appear by the next morning (after the nightly re-pull)?"
+    known_causes:
+      - "The list is not yet turned on in that app: the app's own list is still the one in use."
+      - "A row that matched an existing local row by name stays 'pending' (local values kept) until the next full re-pull confirms it."
       - >
-        An app reporting an agency as not present is a NORMAL answer, not an
-        error. It means that customer has no presence in that app.
+        Bulk edits arrive as several deliveries at once; before 2026-11-20 they
+        could collide and leave part of a list missing until a re-pull (fixed:
+        applied one at a time with deadlock retries, UNI-1668).
+      - "A facility that shares a state catch-all code with another adopts only by name and ZIP (UNI-1741)."
+    related: ["sso-client:list-push-and-resync", "sso-client:central-settings"]
+
+  - id: list-push-and-resync
+    name: "Sending an app's list to SSO and re-pulling it (staff commands)"
+    aliases: [push master data, resync, re-pull list, cutover a list, move list to SSO, link by name, review mapping]
+    what_it_does: >
+      Staff-run commands in each app: one sends the app's own list for an
+      agency up to SSO and links each local row to SSO's (with a dry run that
+      changes nothing), and one re-pulls a list from SSO and reconciles the
+      app's copy. A medication or procedure list sent by a second app waits for
+      the agency's review in SSO before rows link. An agency SSO no longer has
+      is skipped, not reported as an error.
+    state: live
+    who_can_use: "Unified staff only (run from the server)"
+    set_up_by: "Unified staff"
+    direction: both
+    entry_points: [src/MasterData/Console/PushMasterDataCommand.php, src/MasterData/Console/ResyncMasterDataCommand.php]
+    key_files: [src/MasterData/Support/MappingLinker.php, src/MasterData/ImportBatcher.php]
+    does_not_do:
+      - "It never merges or deletes duplicate local rows; collisions are printed for a person to merge."
+    diagnostic_questions:
+      - "Was the list sent to SSO before it was turned on in the app?"
+    related: ["sso-client:shared-lists-mirror"]
+
+  - id: trial-sample-data
+    name: "Trial sample data (seed and erase)"
+    aliases: [trial data, demo data, sample data, trial setup bar, welcome modal stuck, trial not set up, sample crew, test drive data, trial reset, erase trial data]
+    what_it_does: >
+      When SSO starts a trial, each app is told to load sample data. The app
+      first waits for SSO's shared lists to arrive in its copies (retrying up
+      to six times over about 11 minutes), then runs its own sample-data
+      loader with the trial's real place and names, and tells SSO when it has
+      finished so SSO's welcome setup bar can complete. When SSO asks an app to
+      erase a trial's data, the app first checks with SSO that the agency
+      really is a trial (or one just converted); if SSO cannot confirm, nothing
+      is erased and a security event is recorded. A separate staff command
+      removes trial sample-crew accounts once SSO reports the trial is over.
+    state: live
+    who_can_use: "Started by SSO's trial flow; the account clean-up command is Unified staff only"
+    set_up_by: "Nobody, always on"
+    direction: both
+    entry_points: [src/Http/SsoWebhookController.php, src/TrialPurgeVerifier.php, src/Console/PurgeFakeUsersCommand.php]
+    key_files: [src/Trial/AppTrialJobs.php, src/Trial/Jobs/SeedTrialAfterMasterDataSync.php, src/Trial/Jobs/PurgeTrialThenCleanMirrors.php, src/Trial/TrialSeedStatusReporter.php, src/Trial/TrialMirrorCleaner.php, src/Trial/TrialContext.php]
+    does_not_do:
+      - "It never erases an agency SSO does not confirm as a trial; a live customer's data cannot be wiped by a stray request."
+      - "Erasing a trial does not delete facilities, medications, procedures, agency information or state configurations, nor the sample people's personnel rows (those are turned off)."
+    diagnostic_questions:
+      - "Which app's step is the setup bar waiting on?"
+      - "Was the trial just converted to a paid agency when the erase ran?"
+    known_causes:
+      - "An app that never reports finishing is counted as done by SSO after ten minutes, so a lost report only delays the setup bar."
+      - "An app with no sample-data loader reports 'skipped' straight away."
+      - "SSO unreachable during an erase request: the erase is skipped (trial.purge_blocked), by design."
+    related: ["sso:trial-provisioning"]
+
+  - id: sso-dashboard-widget
+    name: "App cards on the SSO dashboard and SSO-run actions"
+    aliases: [dashboard widget, dashboard card, dashboard tile empty, SSO dashboard, widget not loading, action from dashboard]
+    what_it_does: >
+      Two signed addresses SSO calls on an app: one returns the data for that
+      app's card on the SSO dashboard, the other runs a named action the app
+      offers (for example creating a service request). An app with no card or
+      no such action answers so SSO can tell "not offered" from a real error.
+    state: live
+    who_can_use: "SSO only (signed); the card is seen by people on the SSO dashboard"
+    set_up_by: "Unified staff"
+    direction: sends
+    preconditions:
+      - needs: "The app has a dashboard data class configured and its signing secret matches SSO's."
+        unmet_symptom: "That app's dashboard card is empty or missing; other apps' cards work."
+    entry_points: [src/Http/SsoDashboardController.php, src/Http/SsoActionController.php]
+    key_files: [src/Contracts/DashboardDataProvider.php, src/Contracts/SsoActionHandler.php, src/Http/ActionResponse.php]
+    diagnostic_questions:
+      - "Is one app's card empty, or all of them?"
+    known_causes:
+      - "A very large card payload once broke the SSO dashboard; cards are meant to stay small."
+    related: ["sso:dashboard-widgets"]
+
+  - id: assistant-drawer
+    name: "Assistant drawer"
+    aliases: [assistant, assistant button, sparkles button, assistant missing, assistant not showing, chat, help button, help widget, ask a question, how do I, launcher, bottom right button, assistant covers my button]
+    location: "Round button in the bottom-right corner of every app (label 'Assistant'); opens a side drawer"
+    what_it_does: >
+      Mounts the Assistant in every app that includes it. It answers how-do-I
+      questions for every signed-in member of the agency, does tasks in the
+      apps for administrators, and passes anything it cannot finish to our team
+      (see assistant-our-team). The conversation itself runs in SSO: the app
+      passes each message to SSO stamped with the signed-in person, their
+      selected agency and the app, taken from the app's session and never from
+      the browser. What a person gets depends on their reach, decided by SSO:
+      administrators can ask it to do things ("Tell me what to do"); other
+      members can only ask questions and talk to our team ("Ask a question"),
+      and cannot add files until our team has the conversation. The drawer has
+      Conversations (earlier conversations grouped Open, Earlier, Resolved), New
+      conversation, suggestion pills ("Things I can do", shown with Ideas), a
+      first-run callout with a short walkthrough, Undo on changes, and a review
+      list for bigger changes ("Review these changes", "Approve and apply").
+      The button lifts itself above bars pinned to the bottom of the page.
+      The drawer's code is fetched from SSO and cached for an hour, so a drawer
+      fix reaches every app by deploying SSO.
+    state: live
+    who_can_use: "Every signed-in member of the agency; doing tasks is for agency administrators (in all apps, or only in the apps where they are an administrator) and Unified staff"
+    set_up_by: "Unified staff"
+    modes:
+      - name: "Administrator (reach full or apps)"
+        note: "Subtitle 'Tell me what to do, or ask how something works.' Can do tasks; 'apps' reach does tasks only in the apps where the person is an administrator."
+      - name: "Member (reach none)"
+        note: "Subtitle 'Ask how something works, or talk to our team.' Questions and our team only; no file button until our team has the conversation."
+      - name: "Website visitor"
+        note: "Public website only; see assistant-website-visitors."
+    preconditions:
+      - needs: "The app includes the drawer in its page layout and has SSO_APP_SLUG and the internal key set."
+        unmet_symptom: "No Assistant button in that one app, for everyone; other apps have it."
+      - needs: "The person has an agency selected in the app, and that agency is linked to SSO."
+        unmet_symptom: "No button for that person in that app (the app quietly answers 'nothing to show'). Signing in again usually selects the agency."
+      - needs: "SSO says the person is a member of the agency and the Assistant is on."
+        unmet_symptom: "No button in any app for that person."
+      - needs: "The app's Assistant switch (SSO_ASSISTANT_ENABLED) is on (default on)."
+        unmet_symptom: "No button in that app for anyone."
+    works_when: "The round button shows in the bottom-right corner and the drawer answers."
+    entry_points: [routes/assistant.php, src/Assistant/View/Components/Assistant.php, src/Assistant/Http/AssistantProxyController.php, src/Assistant/Http/AssistantWidgetController.php]
+    key_files: [resources/assistant/src/index.ts, resources/assistant/src/avoid.ts, resources/assistant/src/retry.ts, resources/assistant/src/upload.ts, src/Assistant/AssistantBundle.php, dist/assistant.js, resources/views/components/assistant.blade.php]
+    does_not_do:
+      - "It never deletes anything in any app; for a delete it explains the steps and says it is a security measure."
+      - "It is not a separate help widget: there is no Help button or Intercom chat any more (see intercom-chat-widget)."
+      - "Members who are not administrators cannot have it make changes."
+    diagnostic_questions:
+      - "Is the Assistant button missing in one app or in every app? Every app points at the person's membership; one app points at that app's install or the person's selected agency there."
+      - "Is the person an administrator? Members get questions and Talk to our team only."
+      - "Did a message fail with 'The assistant is not reachable right now'?"
+      - "Is the button hiding something on the page? It moves up above bars pinned to the bottom."
+    known_causes:
+      - "No button anywhere for one person: SSO does not count them as a member of the agency, or the Assistant is switched off in SSO."
+      - "No button in one app only: that app has not added the drawer, has it switched off, or the person has no agency selected there (or the agency is not linked to SSO)."
+      - "'The assistant is not reachable right now. Try again in a minute.' means the app could not reach SSO; the drawer keeps the text and offers Try again."
+      - "A file that takes over 5 minutes to read stops with 'That file took too long to read. Try a smaller file.' Files are limited to 20 MB."
+      - "If SSO cannot be reached, apps serve their own last copy of the drawer, so a recent drawer fix may be missing until SSO is back."
+    related: ["sso:assistant", "sso-client:assistant-app-tools", "sso-client:assistant-our-team"]
+
+  - id: assistant-our-team
+    name: "Talk to our team (inside the Assistant)"
+    aliases: [talk to our team, talk to a person, human, live chat, support chat, contact support, escalate, handoff, reply from Unified, staff reply, call me back, request a call, rate conversation, conversation resolved, "This isn't fixed yet", read receipt, seen, Halligan, AI agent update, "Yes, it's fixed", "Not yet"]
+    location: "Assistant drawer: 'Talk to our team' button in Conversations, the last suggestion pill, and the hand-off card"
+    what_it_does: >
+      Passes a conversation to a person on our team. When the Assistant cannot
+      finish, it shows "I can't finish this one, but our team can." with Talk
+      to our team; the person can also choose Talk to our team at any time and
+      type what they need. Replies from our team appear in the drawer with a
+      "Unified" tag, live while the drawer is open (and by polling otherwise),
+      with a sound and a badge on the button; links and help-article buttons in
+      a reply are clickable. Our team sees when a reply was seen. When a fix
+      ships, an automated update from Halligan (tagged "AI agent") asks "Is it
+      working for you now?" with Yes, it's fixed / Not yet. At the end the
+      person can rate the conversation 1 to 5 with a note, and on 3 or less ask
+      for a phone call (phone number and best time). A resolved conversation
+      offers "Start a new conversation" or "This isn't fixed yet"; one problem
+      per conversation. With our team switched off in SSO, the card instead
+      reads "I can't do that one, but our team can help." with Copy and an
+      email link to support@unified-solutions.io.
+    state: live
+    who_can_use: "Every signed-in member of the agency"
+    set_up_by: "Unified staff"
+    direction: both
+    entry_points: [src/Assistant/Http/AssistantProxyController.php, routes/assistant.php]
+    key_files: [resources/assistant/src/index.ts, resources/assistant/src/realtime.ts, resources/assistant/src/rating.ts, resources/assistant/src/seen.ts, resources/assistant/src/sound.ts]
+    does_not_do:
+      - "It is not Intercom; the conversation and our team's replies live in SSO and the CRM inbox."
+      - "It does not phone the person by itself; a call request goes to our team to call back."
+    diagnostic_questions:
+      - "Did the person press Talk to our team, or only see the hand-off card?"
+      - "Are our team's replies missing in the drawer, or arriving late? Late usually means live updates fell back to polling."
+      - "Is the app on a recent package? Older apps do not show the rating card or send read receipts."
+    known_causes:
+      - "Replies arrive every 5 to 20 seconds instead of instantly: the live connection was refused or dropped and the drawer is polling; nothing is lost."
+      - "No rating card, call request or read receipts in one app: that app's package predates those features (the drawer still works)."
+      - "A typed message to our team from an app on an older package is sent as a normal message that SSO keeps for our team; nothing is lost."
+    related: ["sso:assistant", "sso-client:assistant-drawer"]
+
+  - id: assistant-app-tools
+    name: "What the Assistant can do inside this app (app tools)"
+    aliases: [assistant can't do it in this app, assistant says no permission, "You do not have permission to do that here", undo not working, assistant tools, assistant capabilities, can the assistant do X]
+    what_it_does: >
+      Lets SSO's Assistant run this app's own actions as the signed-in person.
+      SSO asks the app for its list of actions and then calls one; before every
+      call the app finds the person and agency locally, checks the person is a
+      member, signs them in for that call and loads their roles, so the app's
+      normal permission checks and agency filtering apply exactly as on its
+      screens. Each app decides which actions it offers; the package itself
+      offers none. An app that offers none still gets questions, SSO's own
+      actions and Talk to our team. Changes can carry an Undo; changes the app
+      treats as needing extra care ask for confirmation first.
+    state: live
+    who_can_use: "Agency administrators and Unified staff, limited to what the person's role in that app allows"
+    set_up_by: "Unified staff"
+    direction: both
+    entry_points: [src/Assistant/Http/AssistantToolsController.php, src/Contracts/AssistantToolProvider.php]
+    key_files: [src/Assistant/AssistantActorResolver.php, src/Assistant/AssistantTool.php, src/Assistant/AssistantToolResult.php, src/Assistant/HiddenAssistantTool.php, tests/Feature/Assistant/AssistantToolsEndpointTest.php]
+    does_not_do:
+      - "The package offers no actions of its own; which tasks are possible depends on each app."
+      - "No action deletes a record in any app."
+      - "It never acts for someone who is not a member of the agency in this app; that attempt is refused and recorded as a security event."
+    diagnostic_questions:
+      - "Which app and which task? Each app offers its own list."
+      - "What role does the person hold in THAT app? The app's own permission check decides."
+      - "Is the person in this app at all (have they ever signed in to it)?"
+    known_causes:
+      - "'You do not have permission to do that here' comes from the app's own permission check; the fix is the person's role in that app."
+      - "'That did not go through. Try again in a minute.' means the app's action failed; the cause is in that app's log."
+      - "'That person is not a member of this agency here.' means the person or agency is not set up in that app yet."
+      - "SSO cannot reach the app (down, or its internal key does not match): the Assistant still works for everything that does not need that app."
+    related: ["sso:assistant", "sso-client:internal-api-auth", "sso-client:assistant-drawer"]
+
+  - id: assistant-website-visitors
+    name: "Unified Assistant on the public website"
+    aliases: [website chat, website assistant, visitor, prospect questions, pricing question, test drive request, not logged in assistant]
+    what_it_does: >
+      On the public website only, the drawer also opens for people who are not
+      signed in. It is titled "Unified Assistant" and answers questions about
+      products, pricing and a test drive, and can pass the visitor to our team.
+      Visitors are told apart by an anonymous id kept in a cookie, limited to
+      60 requests a minute, and can only use the few actions an app marks as
+      safe for visitors; anything else answers "Sign in to do that."
+    state: live
+    who_can_use: "Anyone visiting the public website"
+    set_up_by: "Unified staff"
+    set_up_where: "Public website settings (ASSISTANT_VISITOR_MODE)"
+    entry_points: [src/Assistant/AssistantVisitor.php, src/Assistant/Http/AuthenticateAssistant.php]
+    key_files: [src/Assistant/VisitorAssistantTool.php, tests/Feature/Assistant/AssistantVisitorTest.php]
+    does_not_do:
+      - "It is off in every product app; signed-out people in the apps get no drawer."
+    diagnostic_questions:
+      - "Is this the public website or an app?"
+    related: ["sso-client:assistant-drawer"]
+
+  - id: intercom-chat-widget
+    name: "Intercom chat bubble and 'Ask Help' (removed)"
+    aliases: [intercom, intercom bubble, fin, fin bot, chat bubble, help chat, ask help, help widget, support chat widget, messenger]
+    what_it_does: >
+      Removed. Until 2026-11-19 the Assistant drawer worked alongside the
+      Intercom chat bubble: it hid and showed Intercom's launcher, sat above it,
+      and offered an "Ask Help" path that opened Intercom with the question
+      filled in. Intercom was removed from every app on 2026-11-19; the
+      Assistant drawer is now the only help surface (how-do-I answers, plus
+      Talk to our team for a person).
+    state: removed
+    removed:
+      - "Intercom integration in the drawer (hide/show of Intercom's launcher, the 'Ask Help' prefill, the 'Ask Help instead' link, all Help wording): removed 2026-11-19 (d53d7c1). Replaced by Talk to our team, or Copy plus an email link to support@unified-solutions.io when our team is switched off."
+    entry_points: [resources/assistant/src/index.ts]
+    diagnostic_questions:
+      - "Is the person still seeing an Intercom bubble? Then that app has an old page layout or a cached page; Intercom is gone platform-wide."
+    known_causes:
+      - "Someone asking for 'the chat' or 'Intercom' means the Assistant drawer and Talk to our team."
+    related: ["sso-client:assistant-drawer", "sso-client:assistant-our-team"]
 
   - id: usage-metrics
     name: "Usage reporting"
-    aliases: [usage numbers, activity reporting, our numbers look wrong, no activity showing]
+    aliases: [usage numbers, activity reporting, our numbers look wrong, no activity showing, usage grid, active users count, AI usage, logins count]
     what_it_does: >
-      Reports how much each agency is using each app, which feeds the internal
-      usage reporting staff look at.
+      Reports how much each agency uses each app back to SSO: one "session
+      start" per signed-in person at most every 30 minutes, the app's own
+      activity counts, and one record per AI model call (feature, tokens,
+      time; never the text). SSO rolls these up nightly for staff usage
+      reports.
     state: live
-    entry_points: [src/Metrics/Metrics.php, src/Metrics/Middleware]
+    who_can_use: "The reports are for Unified staff only"
+    set_up_by: "Unified staff"
+    direction: sends
+    preconditions:
+      - needs: "The app has METRICS_ENDPOINT, METRICS_APP_KEY (the app's SSO slug) and the internal key set."
+        unmet_symptom: "That app shows no activity in the usage reports; nothing breaks for customers (the app only logs that metrics are off)."
+    entry_points: [src/Metrics/Metrics.php, src/Metrics/Middleware/TrackSessionMetric.php, src/Metrics/AiUsage.php]
+    key_files: [src/Metrics/Jobs/SendMetricToUnified.php, src/Metrics/Resolvers/EloquentMetricContextResolver.php, config/metrics.php]
+    does_not_do:
+      - "Recording never blocks or slows a person's request; failures are swallowed."
     diagnostic_questions:
       - "Is this a staff question about reporting, or a customer noticing something?"
       - "Which app's numbers, and over what period?"
     known_causes:
-      - >
-        Metrics are best-effort and deliberately never block a user's request, so
-        gaps are possible without anything being broken for the customer.
+      - "Metrics are best-effort, so gaps are possible without anything being broken for the customer."
+      - "An app with the wrong METRICS_APP_KEY reports under a name the reports do not recognize."
     related: ["reporting:staff-admin-portal"]
 
   - id: security-events
     name: "Security event reporting"
-    aliases: [failed logins, lockout, suspicious activity, security alert]
+    aliases: [failed logins, lockout, suspicious activity, security alert, brute force, honeytoken, canary account, password reset alert, attack monitoring]
     what_it_does: >
-      Reports failed logins, lockouts and similar security signals from every app
-      back to the centre so staff can be alerted.
+      Reports security signals from every app to SSO, where staff are alerted:
+      failed sign-ins, lockouts and password resets in the app, rejected
+      internal keys, use of the previous internal key during a key change,
+      change notices with a bad signature, decoy keys or decoy accounts being
+      used (critical), refused trial erases, Assistant calls for a non-member,
+      and samples of browser content-policy reports. No patient data is ever
+      included.
     state: live
-    entry_points: [src/Metrics/Jobs]
+    who_can_use: "Alerts are for Unified staff only"
+    set_up_by: "Nobody, always on"
+    direction: sends
+    preconditions:
+      - needs: "SSO_BASE_URL and the internal key are set in the app (the address is derived from SSO's)."
+        unmet_symptom: "No security events from that app; nothing breaks for users."
+    entry_points: [src/Security/SecurityEvents.php, src/Security/Listeners/RecordAuthenticationSecurityEvents.php]
+    key_files: [src/Security/Jobs/SendSecurityEventToUnified.php, src/Middleware/ValidateCoreApiKey.php, src/Http/Concerns/VerifiesSsoWebhookSignature.php, config/security.php]
+    does_not_do:
+      - "It never locks anyone out by itself; it only reports."
+      - "Most sign-ins happen in SSO, so failed passwords are mostly recorded by SSO, not by the apps."
     diagnostic_questions:
       - "Is a customer locked out, or is this staff investigating an alert?"
+      - "Which app and which event name?"
     known_causes:
-      - "Recording is best-effort and never blocks a user, so it cannot itself lock anyone out."
+      - "Recording is best-effort and never blocks a user."
+    related: ["sso-client:internal-api-auth"]
 
   - id: internal-api-auth
-    name: "App-to-app authentication"
-    aliases: [apps not talking, integration broken, data not flowing between apps]
+    name: "App-to-app authentication (internal key)"
+    aliases: [apps not talking, integration broken, data not flowing between apps, 401 between apps, service not configured, key rotation, CORE_APP_API_KEY]
     what_it_does: >
-      Authenticates the calls apps make to each other, using a shared key.
+      Checks the shared internal key on the calls SSO and other apps make to
+      this app (agency status, roster check, settings, Assistant actions, and
+      apps that use the package's check for their own internal addresses).
+      During a key change a second, previous key is accepted too, and each use
+      of it is recorded so staff can see who still sends the old one. Also
+      lets an app accept a person's SSO sign-in token on its API routes that
+      use the package's token check, copying the person in as a sign-in does.
     state: live
+    who_can_use: "Other Unified apps and SSO only"
+    set_up_by: "Unified staff"
+    direction: both
+    preconditions:
+      - needs: "CORE_APP_API_KEY is set in the app and matches the other apps."
+        unmet_symptom: "Not set: every internal call to that app answers 503 'Service not configured'. Different: every call answers 401 and internal_api.auth_failed events pile up."
     entry_points: [src/Middleware/ValidateCoreApiKey.php, src/Middleware/SsoApiAuthenticate.php]
+    key_files: [config/sso.php]
+    does_not_do:
+      - "Apps whose own internal addresses use an app-local key check do not accept the previous key during a rotation."
     diagnostic_questions:
       - "Which two apps, and in which direction?"
       - "Did it ever work, or is this a new connection?"
       - "One agency or all of them? All of them points here."
     known_causes:
-      - >
-        A whole integration failing for every agency at once points at the shared
-        key or the connection between apps, not at anything the customer did.
+      - "A whole integration failing for every agency at once points at the shared key or the connection between apps, not at anything the customer did."
     related: ["flow:chart-to-claim"]
 
-  - id: unified-assistant
-    name: "Assistant drawer and app tools"
-    aliases: [assistant button missing, assistant not showing, assistant can't do it in this app, assistant says it can't reach the app, undo not working]
+  - id: release-channels
+    name: "Stable and beta releases per agency"
+    aliases: [beta, early access, release channel, alpha, new version, sent to a different address, redirected to beta, page moved, beta agency, stable]
     what_it_does: >
-      Mounts the Assistant drawer (it does tasks for agency admins, answers
-      how-do-I questions for everyone and hands a conversation to our team)
-      in every app, passes its messages to SSO with the signed-in user's
-      identity, and lets SSO run this app's own tools as that user.
+      Lets an app run a stable and a beta version side by side on the same
+      data. SSO decides per agency and per app which one the agency is on;
+      the app copies that at sign-in and on agency updates. A person whose
+      selected agency is on the other version is moved to it on their next
+      page load (same page, other address), and that agency's background jobs
+      run on the matching version. Staff /admin pages, background requests,
+      form posts and the app's API stay where they are. A launch from SSO
+      carries the agency, so an app session left on an older agency switches
+      to the one chosen in SSO. Does nothing until the app has a beta address
+      configured.
     state: live
-    entry_points: [routes/assistant.php, src/Assistant/Http/AssistantProxyController.php, src/Assistant/Http/AssistantToolsController.php, src/Assistant/AssistantActorResolver.php]
+    who_can_use: "Applies to every person at an agency placed on beta"
+    set_up_by: "Unified staff"
+    set_up_where: "SSO (per agency, per app); each app's beta address in its settings"
+    preconditions:
+      - needs: "The app runs a beta version and has its address set (RELEASE_BETA_URL) and has the package version with release channels."
+        unmet_symptom: "No one is ever moved; every agency stays on the single version."
+    entry_points: [src/Middleware/RouteToReleaseChannel.php, src/Release/ReleaseChannel.php, src/Console/ReleaseChannelCommand.php]
+    key_files: [src/Contracts/ReleaseHandOff.php, src/Release/Concerns/QueuesOnAgencyChannel.php, database/migrations/2026_11_28_000000_add_release_channel_to_companies_table.php, config/sso.php]
+    does_not_do:
+      - "It does not move work held in the browser (offline save queues, uploads in progress) unless the app has its own hand-off page."
+      - "It does not move staff panels, API calls, the mobile app or Assistant actions."
     diagnostic_questions:
-      - "Is the Assistant button missing in one app or in every app? Every app points at the person's role, one app at that app's install."
-      - "Is the person a member of the agency? Every member gets the Assistant; only admins get it to do tasks."
-      - "Did the assistant say it could not reach the app, or that it could not do the task?"
+      - "Which address does the person end up on, and which version is their agency on in SSO?"
+      - "Did the address change right after they switched agency?"
     known_causes:
-      - >
-        No button anywhere: SSO answers "not enabled" for anyone who is not a
-        member of the agency, or when the Assistant is switched off. Members
-        who are not administrators still get it for questions and Talk to our
-        team.
-      - >
-        No button in one app only: that app has not mounted the drawer yet, or
-        the person has no selected agency in that app. Signing in to the app
-        once usually settles the second case.
-      - >
-        "I couldn't reach {App} just now" means SSO could not call the app's
-        tool endpoint: the app is down or its shared key does not match. The
-        assistant still works for everything that does not need that app.
-      - >
-        "You do not have permission to do that here" comes from the app's own
-        permission check, the same one its screens use. The person's role in
-        that app is the fix, not the assistant.
-    related: ["sso:assistant", "sso-client:internal-api-auth"]
+      - "Being moved to another address after switching agency is expected when the two agencies are on different versions."
+      - "More than three moves in a minute stops moving and serves the page where it is (logged as a redirect loop)."
+    related: ["sso-client:agency-details-sync"]
+
+  - id: security-headers
+    name: "Browser security headers, HTTPS links and allowed origins"
+    aliases: [security headers, HSTS, clickjacking, iframe blocked, page won't load in frame, CSP, content security policy, CORS, https links, mixed content]
+    what_it_does: >
+      Optional protections an app turns on: standard browser security headers
+      (framing only by the app itself, no content sniffing, referrer policy,
+      camera / microphone / location only for the app itself, HTTPS-only in
+      production), a report-only content policy whose violation samples go to
+      SSO as security events, a helper that limits which websites may read the
+      app's API with credentials, and generated links forced to https in
+      production (that last one applies on package update).
+    state: live
+    who_can_use: "Applies to everyone using an app that turned it on"
+    set_up_by: "Unified staff"
+    entry_points: [src/Middleware/SecurityHeaders.php, src/Http/CspReportController.php]
+    key_files: [src/Security/CorsOrigins.php, config/security-headers.php, src/SsoServiceProvider.php]
+    does_not_do:
+      - "It does not enforce a content policy; the content policy is report-only."
+    diagnostic_questions:
+      - "Did a page that embeds another site's page (or is embedded by one) stop showing after an update?"
+    known_causes:
+      - "A page embedded by another website (for example the public website embedding the wiki) is blocked until that app lists the embedding site."
+    related: ["sso-client:security-events"]
+
+  - id: legacy-cookie-scrub
+    name: "Clearing cookies left by the legacy system"
+    aliases: [old cookies, legacy cookies, old system cookies, legacy ASP.NET cookies]
+    what_it_does: >
+      Removes cookies the legacy ASP.NET system set across every
+      unified-apps.com address, which browsers kept sending to every app. Runs
+      in every app automatically and never touches the app's own session or
+      sign-in cookies.
+    state: live
+    who_can_use: "Everyone"
+    set_up_by: "Nobody, always on"
+    entry_points: [src/Middleware/PurgeLegacyApexCookies.php]
+    key_files: [config/sso.php, tests/Feature/PurgeLegacyApexCookiesTest.php]
+    diagnostic_questions:
+      - "Did the person use the old version of the product in this browser?"
+    related: ["sso-client:sso-login"]
+
+  - id: email-sending
+    name: "Email sending through Twilio"
+    aliases: [emails not sending, email not received, notification email missing, reply-to missing, reply goes nowhere, sendgrid, email attachments]
+    what_it_does: >
+      A mail method any app can switch to that sends its email through Twilio.
+      Each To and Cc address gets its own copy; Bcc addresses are sent one at
+      a time; attachments and inline images are supported up to 10 MB per
+      message. A Reply-To address is dropped (Twilio refuses it) and the
+      message is still sent.
+    state: live
+    who_can_use: "Applies to email sent by an app that uses it"
+    set_up_by: "Unified staff"
+    set_up_where: "Each app's settings (MAIL_MAILER=twilio-comms plus Twilio account details)"
+    direction: sends
+    options: ["Twilio email"]
+    preconditions:
+      - needs: "The app has the package version from 2026-11-24 or later and Twilio account details set before switching to it."
+        unmet_symptom: "Every email from that app fails ('Unsupported mail transport' or a missing-credentials error)."
+    entry_points: [src/Mail/TwilioCommsTransport.php]
+    key_files: [config/twilio-comms.php, tests/Feature/Mail/TwilioCommsTransportTest.php]
+    does_not_do:
+      - "It does not set a Reply-To; replies go to the sending address. Put a reply address in the message body."
+      - "Recipients do not see each other on the To or Cc lines; each gets their own copy."
+      - "It does not resend after an unanswered request (to avoid duplicates); the app's queue decides on retries."
+    diagnostic_questions:
+      - "Which app sent it, and is that app using Twilio or its own mail setup?"
+      - "Did the person expect to reply to it?"
+    known_causes:
+      - "Replies going to the no-reply address: Reply-To is dropped by design."
+      - "A message over 10 MB with attachments is refused before sending."
+
+  - id: pending-actions
+    name: "Forced prompts after sign-in (never in this package)"
+    aliases: [asked to accept something, stuck on a prompt, can't get past a screen after login, accept terms, set password prompt]
+    what_it_does: >
+      Corrected entry. Earlier versions of this file said the package makes a
+      person accept terms or set a password before using an app. The code has
+      never done that: the package's "session actions" are only a sign-out
+      SSO asked for, an agency switch for impersonation, and a role reload
+      (see sign-out, impersonation, role-sync). Prompts such as setting a
+      password or two-step verification happen in SSO during sign-in, before
+      the person reaches any app.
+    state: removed
+    removed:
+      - "Description corrected 2026-11-30: no terms or password prompt exists in the package (src/Middleware/EnforceSsoSessionActions.php handles force_logout, set_company and reload_roles only). src/Http/SsoActionController.php, which the old entry named, runs SSO-requested app actions (see sso-dashboard-widget)."
+    entry_points: [src/Middleware/EnforceSsoSessionActions.php]
+    diagnostic_questions:
+      - "Is the prompt on an SSO page (before the app opens) or inside the app? An SSO page means SSO's sign-in steps, not this package."
+    related: ["sso:set-password", "sso:signing-in", "sso-client:sign-out"]

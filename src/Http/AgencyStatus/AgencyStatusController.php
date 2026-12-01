@@ -9,8 +9,14 @@ use Unified\SsoClient\Contracts\AgencyStatusProvider;
 
 class AgencyStatusController extends Controller
 {
-    public function __invoke(string $ssoCompanyId, AgencyStatusProvider $provider): JsonResponse
+    public function __invoke(string $ssoCompanyId): JsonResponse
     {
+        if (! app()->bound(AgencyStatusProvider::class)) {
+            return $this->unreported((string) config('sso.app_slug'));
+        }
+
+        $provider = app(AgencyStatusProvider::class);
+
         try {
             return response()->json(
                 $provider->build($ssoCompanyId)->toArray()
@@ -33,5 +39,24 @@ class AgencyStatusController extends Controller
                 'extension' => [],
             ], 500);
         }
+    }
+
+    /**
+     * 501, not 200: a 200 with is_active=false would tell SSO the company is
+     * not provisioned here, which this app has not said. SSO's readers treat a
+     * non-2xx as "status unknown", which is the truth.
+     */
+    private function unreported(string $appSlug): JsonResponse
+    {
+        return response()->json([
+            'app_slug' => $appSlug,
+            'is_active' => false,
+            'last_activity_at' => null,
+            'active_user_count' => 0,
+            'app_version' => (string) config('app.version', 'unknown'),
+            'health' => AgencyStatusHealth::unknown('This app does not report agency status (no AgencyStatusProvider is bound).')->toArray(),
+            'depends_on' => [],
+            'extension' => [],
+        ], 501);
     }
 }

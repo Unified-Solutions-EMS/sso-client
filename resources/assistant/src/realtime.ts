@@ -50,7 +50,7 @@ export interface SocketHandlers {
 export const TYPING_THROTTLE_MS = 3000;
 
 /**
- * A staff or system line heard on the socket, as the widget renders it.
+ * A staff or system line, or another person's message, heard on the socket, as the widget renders it.
  * Its id is SSO's when the CRM already knows it, otherwise `crm-<id>`; either
  * way it is marked `live` so it never moves the poll's `after` past a
  * message the widget has not been given yet.
@@ -61,12 +61,14 @@ export function liveToMessage(live: LiveMessage): Message | null {
     }
 
     const attachments: MessageAttachment[] = (live.attachments ?? []).map((file) => ({ name: file.name, size: file.size ?? null, url: file.url ?? null }));
+    // Someone else at the agency, relayed by the CRM from a conversation our team merged with this one: the CRM keeps it as a line of kind `participant`.
+    const participant = live.author_type === 'system' && live.kind === 'participant';
 
     const message: Message = {
         id: typeof live.sso_message_id === 'number' ? live.sso_message_id : `crm-${live.id}`,
-        role: live.author_type,
+        role: participant ? 'participant' : live.author_type,
         content: (live.text ?? '').trim(),
-        author: live.author_type === 'staff' ? (live.author_name ?? null) : null,
+        author: live.author_type === 'staff' || participant ? (live.author_name ?? null) : null,
         attachments: attachments.length > 0 ? attachments : null,
         at: live.created_at ?? null,
         crm_message_id: live.id,

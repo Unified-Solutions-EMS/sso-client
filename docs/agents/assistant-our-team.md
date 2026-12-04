@@ -120,6 +120,22 @@ Read when your task touches: Talk to our team, escalate, support, `SUPPORT-CONTR
      `rel="noopener"`); any other kind is the ordinary chip. A reply heard live without links (an older CRM)
      takes them from the poll's copy (`refreshLinks`). Tests: `widget-staff-links.test.ts`,
      `widget-realtime.test.ts`.
+     **Other people in a merged conversation, "like a group chat" (2026-12-04, James: "if the merge goes to
+     chat, then it needs to be able to message both recipients in the chat at the same time"; branches
+     `feature/assistant-group-replies` in sso-client, SSO and the CRM).** When our team merges conversations
+     of two or more people at the same agency in the CRM inbox, each person keeps their own conversation and
+     the CRM relays what the others write into it. SSO sends those rows as `role: 'participant'` with
+     `author` (the writer's name), `content`, `at` and no `crm_message_id`; the drawer renders them on the
+     left like a teammate's reply but with a neutral bubble, the writer's initials and name and **no tag**
+     (`renderParticipantTurn`, `.turn.participant`; they are neither our team nor the Assistant), and badges
+     and chimes for one like for a teammate's reply. The CRM's socket sends them as `author_type: 'system'`
+     with `kind: 'participant'` and `author_name`; `liveToMessage` turns that into the same participant
+     message (id = SSO's id, which the CRM already has, so the poll's copy is recognized). The one-off
+     line "{Name} from your agency is also in this conversation." ("{Name} and {Name} ... are also ...") is an
+     ordinary `system` row from SSO; `support.participants [{name}]` lists who else is in it (unused by the
+     drawer today). An older bundle draws a participant row as an unstyled bubble with no name, and a live one
+     as a centered line, so SSO must serve this bundle before the CRM starts relaying. Tests:
+     `widget-participant.test.ts`.
      **Read receipts for our team (2026-11-17, James: "can we show whether or not a message was seen by the
      user"; SSO, CRM and Unified Mobile on `feature/seen-receipts`).** `seen.ts` (`SeenTracker`) watches every
      staff turn with an `IntersectionObserver` rooted on the message list (a reply counts once half of it, or

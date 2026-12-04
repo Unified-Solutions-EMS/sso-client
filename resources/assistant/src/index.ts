@@ -37,6 +37,7 @@ const COPY = {
     teamTag: 'Unified',
     openGuide: 'Open the guide: {label}',
     automatedTag: 'AI agent',
+    someoneFromAgency: 'Someone from your agency',
     updateYes: "Yes, it's fixed",
     updateNo: 'Not yet',
     updateSaidYes: "You said: Yes, it's fixed. Thanks for letting us know.",
@@ -354,6 +355,35 @@ function renderLinks(links: MessageLink[] | null | undefined): HTMLElement | nul
 }
 
 /** Only the offer this widget knows: anything else is a plain reply. */
+/**
+ * Someone else at the agency in this conversation (our team merged their
+ * conversation with this one): their initials and name over a plain bubble
+ * on the far side from the person's own messages. No tag: they are neither
+ * our team nor the Assistant.
+ */
+function renderParticipantTurn(message: Message): HTMLElement {
+    const name = message.author?.trim() || COPY.someoneFromAgency;
+    const turn = h(
+        'div',
+        { class: 'turn participant', 'data-id': String(message.id) },
+        h('div', { class: 'staff-head' }, h('span', { class: 'avatar', 'aria-hidden': 'true' }, initials(name)), h('span', { class: 'staff-name' }, name)),
+    );
+
+    if (message.content) {
+        const bubble = h('div', { class: 'bubble' });
+        bubble.append(paragraphs(message.content, { links: false }));
+        turn.append(bubble);
+    }
+
+    const time = timeLabel(message.at);
+
+    if (time) {
+        turn.append(h('div', { class: 'time' }, time));
+    }
+
+    return turn;
+}
+
 function validOffer(offer: Offer | null | undefined): Offer | null {
     return offer && offer.kind === 'new_conversation' && typeof offer.message === 'string' && offer.message.trim() !== '' ? offer : null;
 }
@@ -1610,6 +1640,10 @@ class AssistantWidget {
             return this.renderStaffTurn(message);
         }
 
+        if (message.role === 'participant') {
+            return renderParticipantTurn(message);
+        }
+
         const turn = h('div', { class: `turn ${message.role}`, 'data-id': String(message.id) });
 
         if (message.role === 'assistant' && message.activity && message.activity.length > 0) {
@@ -2638,7 +2672,7 @@ class AssistantWidget {
     }
 
     private badgeFor(message: Message): void {
-        if (!this.open && message.role === 'staff') {
+        if (!this.open && (message.role === 'staff' || message.role === 'participant')) {
             this.badge.textContent = '1';
             this.badge.hidden = false;
         }
@@ -2693,7 +2727,7 @@ class AssistantWidget {
     private onLiveMessage(live: LiveMessage): void {
         const message = liveToMessage(live);
 
-        if (!message || (message.role === 'staff' && !message.content && !message.attachments) || this.findKnown(message)) {
+        if (!message || ((message.role === 'staff' || message.role === 'participant') && !message.content && !message.attachments) || this.findKnown(message)) {
             return;
         }
 
@@ -2721,9 +2755,9 @@ class AssistantWidget {
         }
     }
 
-    /** Only a reply from our team the widget did not have yet; never history, the person's own lines, the Assistant or status lines. */
+    /** Only a reply from our team or a message from someone else in the conversation the widget did not have yet; never history, the person's own lines, the Assistant or status lines. */
     private chimeFor(message: Message): void {
-        if (message.role === 'staff') {
+        if (message.role === 'staff' || message.role === 'participant') {
             this.sound.play();
         }
     }

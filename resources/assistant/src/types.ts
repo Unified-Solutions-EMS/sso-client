@@ -63,6 +63,8 @@ export interface Support {
     seen?: Seen | null;
     /** A teammate wrote past that pointer: a conversation our team started, or a reply not opened yet (absent from an older SSO). */
     unseen_from_team?: boolean | null;
+    /** The other people at the agency in this conversation (absent from an older SSO). */
+    participants?: Array<{ name: string }> | null;
     /**
      * Resolved by our team: a new message starts a new conversation that
      * remembers this one, and only "This isn't fixed yet" reopens it. Absent or
@@ -176,9 +178,9 @@ export interface Confirm {
 
 export interface Message {
     id: number | string;
-    role: 'user' | 'assistant' | 'staff' | 'system';
+    role: 'user' | 'assistant' | 'staff' | 'participant' | 'system';
     content: string;
-    /** A teammate's name (role staff). */
+    /** A teammate's name (role staff), or the person who wrote it (role participant: someone else at the agency in a conversation our team merged with this one). */
     author?: string | null;
     /**
      * `automated`: an update sent for our team (role staff) telling the person

@@ -354,6 +354,10 @@ button.context-line:hover { background: rgb(var(--ua-bg-muted) / 0.5); }
   background: rgb(var(--ua-surface)); border: 1px solid rgb(var(--ua-primary) / 0.45);
   border-bottom-left-radius: 4px; box-shadow: var(--ua-shadow-sm);
 }
+/* Someone else at the agency in a conversation our team merged with this one: their name, a plain bubble, no tag */
+.turn.participant { align-items: flex-start; }
+.turn.participant .avatar { background: rgb(var(--ua-text-muted)); color: rgb(var(--ua-surface)); }
+.turn.participant .bubble { background: rgb(var(--ua-surface)); border: 1px solid rgb(var(--ua-border)); border-bottom-left-radius: 4px; }
 /* An automated update sent for our team: its own teal, never the teammate blue */
 .turn.staff.automated .avatar { background: rgb(var(--ua-auto-solid)); color: rgb(var(--ua-auto-on-solid)); }
 .turn.staff.automated .staff-name { color: rgb(var(--ua-auto-accent)); }

@@ -270,6 +270,7 @@ class SsoServiceProvider extends ServiceProvider
             'rotations' => [
                 '2026_10_17_100000_create_or_extend_rotations_mirror.php',
                 '2026_10_27_100000_add_color_and_calendar_to_rotations_mirror.php',
+                '2026_12_07_100000_allow_rotation_blocks_without_times.php',
             ],
             'other-agencies' => '2026_11_10_100000_create_or_extend_other_agencies_mirror.php',
         ] as $tag => $files) {

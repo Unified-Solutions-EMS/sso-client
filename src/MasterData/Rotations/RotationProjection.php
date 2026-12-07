@@ -17,7 +17,9 @@ use Unified\SsoClient\MasterData\Contracts\RecordProjection;
  * fromSso() reads one rotation: `name`, `description`, `cycle_days`,
  * `anchor_date` (company-local "day 1"), `pattern` (SSO's plain-words
  * summary), `source_app`, `color` (`#rrggbb` or null) and
- * `show_on_calendar` (tint the rotation on the app's calendars). Blocks and assignments are not the projection's.
+ * `show_on_calendar` (tint the rotation on the app's calendars). Blocks and assignments are not the projection's:
+ * RotationMirror stores them, including a block's `span_days` and a block
+ * sent without a time (UNI-2452).
  *
  * The push is not read from table(): the package's `sso_rotations` rows ARE
  * SSO's. pushRotations() hands RotationMirror the app's own rotations in

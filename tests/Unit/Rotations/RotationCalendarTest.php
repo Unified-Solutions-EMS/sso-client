@@ -41,6 +41,42 @@ class RotationCalendarTest extends TestCase
         $this->assertSame($expected, RotationCalendar::windows($case['rotation'], $assignment, $case['from'], $case['to'], $case['timezone']));
     }
 
+    /**
+     * @return iterable<string, array{0: array<string, mixed>, 1: array<string, mixed>, 2: list<array<string, mixed>>}>
+     */
+    public static function goldenDayCases(): iterable
+    {
+        $golden = json_decode((string) file_get_contents(__DIR__.'/../../Fixtures/rotations/golden.json'), true, flags: JSON_THROW_ON_ERROR);
+
+        foreach ($golden['day_cases'] as $case) {
+            foreach ($case['assignments'] as $index => $entry) {
+                yield "{$case['name']} #{$index}" => [$case, $entry['assignment'], $entry['expected']];
+            }
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $case
+     * @param  array{start_day_index: int, starts_on?: string|null, ends_on?: string|null}  $assignment
+     * @param  list<array<string, mixed>>  $expected
+     */
+    #[DataProvider('goldenDayCases')]
+    public function test_golden_day_case(array $case, array $assignment, array $expected): void
+    {
+        $this->assertSame($expected, RotationCalendar::onDays($case['rotation'], $assignment, $case['from'], $case['to']));
+    }
+
+    public function test_span_days_is_the_given_value_else_whole_days_of_the_length_else_one(): void
+    {
+        $this->assertSame(1, RotationCalendar::spanDays(['duration_minutes' => 1440]));
+        $this->assertSame(2, RotationCalendar::spanDays(['duration_minutes' => 2880]));
+        $this->assertSame(1, RotationCalendar::spanDays(['duration_minutes' => 720]));
+        $this->assertSame(2, RotationCalendar::spanDays(['duration_minutes' => 1441]));
+        $this->assertSame(1, RotationCalendar::spanDays(['duration_minutes' => 0]));
+        $this->assertSame(3, RotationCalendar::spanDays(['span_days' => 3, 'duration_minutes' => 1440]));
+        $this->assertSame(1, RotationCalendar::spanDays(['start_time' => null, 'duration_minutes' => null, 'span_days' => null]));
+    }
+
     public function test_start_day_index_is_the_cycle_day_at_the_anchor_and_runs_backwards_before_it(): void
     {
         $this->assertSame(0, RotationCalendar::cycleDay(3, '2026-01-10', 0, '2026-01-10'));

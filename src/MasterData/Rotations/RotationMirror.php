@@ -13,7 +13,8 @@ use Unified\SsoClient\MasterData\Support\LinkedChildRows;
 
 /**
  * Mirrors SSO's rotations (Settings > Agency lists > Rotations: a repeating
- * day cycle with timed on-duty blocks, assigned to units and people) into
+ * day cycle with on-duty blocks, timed or days only, assigned to units and
+ * people) into
  * the bound RotationProjection's table, `sso_rotations` by default.
  * ProjectedMirror has the shared rules: link by `sso_rotation_id`, adopt an
  * unlinked local row by name, stale guard, pending adoption, turn off
@@ -42,6 +43,8 @@ class RotationMirror extends ProjectedMirror
     public const MAX_ROTATION_NAME_LENGTH = 100;
 
     private ?LinkedChildRows $childRows = null;
+
+    private ?bool $timelessBlocks = null;
 
     public function __construct(
         LocalTenantResolver $tenants,
@@ -224,14 +227,51 @@ class RotationMirror extends ProjectedMirror
             $wanted[] = ['id' => $ssoId, 'key' => '', 'columns' => [
                 'uuid' => self::text($block['uuid'] ?? null),
                 'day_index' => max(0, (int) ($block['day_index'] ?? 0)),
-                'start_time' => substr(trim((string) ($block['start_time'] ?? '00:00')), 0, 5),
-                'duration_minutes' => max(0, (int) ($block['duration_minutes'] ?? 0)),
+                ...$this->blockTime($block),
                 'label' => self::text($block['label'] ?? null),
                 'sort_order' => max(0, (int) ($block['sort_order'] ?? 0)),
             ]];
         }
 
         return $this->reconcileChildren(RotationChildTable::blocks(), $rotationId, $wanted);
+    }
+
+    /**
+     * A block's time columns. A block with a start time is stored exactly as
+     * before (a missing length is 0). A block without one (a rotation that is
+     * only the days a pattern works, UNI-2452) is stored with no time, never
+     * as 00:00 for 0 minutes, which readers would expand to an empty window
+     * at midnight. `span_days` (1..4) is kept when SSO sends it.
+     *
+     * Until the app runs the 2026_12_07 stub its columns are still NOT NULL
+     * and there is no `span_days`, so a block without a time falls back to
+     * the old 00:00 / 0 rather than failing the whole delivery.
+     *
+     * @param  array<string, mixed>  $block
+     * @return array<string, mixed>
+     */
+    private function blockTime(array $block): array
+    {
+        $start = self::text($block['start_time'] ?? null);
+        $start = $start === null ? null : substr($start, 0, 5);
+        $duration = isset($block['duration_minutes']) && is_numeric($block['duration_minutes']) ? max(0, (int) $block['duration_minutes']) : null;
+
+        if (! $this->timelessBlocksInstalled()) {
+            return ['start_time' => $start ?? '00:00', 'duration_minutes' => $duration ?? 0];
+        }
+
+        $span = isset($block['span_days']) && is_numeric($block['span_days']) ? (int) $block['span_days'] : null;
+
+        return [
+            'start_time' => $start,
+            'duration_minutes' => $start === null ? $duration : ($duration ?? 0),
+            'span_days' => $span !== null && $span >= 1 && $span <= 4 ? $span : null,
+        ];
+    }
+
+    private function timelessBlocksInstalled(): bool
+    {
+        return $this->timelessBlocks ??= Schema::hasColumn(RotationChildTable::BLOCKS, 'span_days');
     }
 
     /**

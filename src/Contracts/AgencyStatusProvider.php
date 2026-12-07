@@ -12,8 +12,9 @@ use Unified\SsoClient\Http\AgencyStatus\AgencyStatusResponse;
  *   $this->app->bind(AgencyStatusProvider::class, MyAgencyStatusProvider::class);
  *
  * The endpoint at /api/internal/agency-status/{ssoCompanyId} resolves and
- * invokes the bound provider. SSO's MCP server composes responses from
- * every app to give Fin / coding agents a unified picture.
+ * invokes the bound provider (501 with health "unknown" when nothing is
+ * bound). SSO's MCP server composes responses from every app to give the
+ * Unified Assistant and coding agents a unified picture.
  */
 interface AgencyStatusProvider
 {

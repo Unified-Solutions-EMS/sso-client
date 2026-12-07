@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Unified\SsoClient\Rotations;
 
+use Closure;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Unified\SsoClient\MasterData\MasterDataRegistry;
@@ -22,9 +23,13 @@ use Unified\SsoClient\MasterData\Rotations\RotationMirror;
  * The time zone is the company's own (`companies.timezone`, synced from
  * SSO); the blocks are naive wall-clock times in it.
  *
- * Windows carry SSO's ids: `rotation_id`, `assignment_id`, `unit_id` /
- * `user_id` (match them to the units mirror's `sso_unit_id` and the app's
- * `users.sso_id`).
+ * Windows and days carry SSO's ids: `rotation_id`, `assignment_id`,
+ * `unit_id` / `user_id` (match them to the units mirror's `sso_unit_id` and
+ * the app's `users.sso_id`). windows() / patternWindows() place the blocks
+ * that have times; days() / patternDays() list every on-duty day, with or
+ * without a time (UNI-2452: a rotation may be only the days, and the app's
+ * own templates own the times). A block without a time has a null
+ * `start_time` and `duration_minutes`.
  */
 class MirroredRotations
 {
@@ -81,7 +86,7 @@ class MirroredRotations
      * Every rotation of the company in rotation()'s shape, by sort order
      * then name, read in three queries however many there are.
      *
-     * @return list<array{sso_id: int, name: string, pattern: string|null, is_active: bool, cycle_days: int, anchor_date: string, color: string|null, show_on_calendar: bool, blocks: list<array{day_index: int, start_time: string, duration_minutes: int, label: string|null}>, assignments: list<array{sso_id: int, assignable_type: string, unit_id: int|null, user_id: int|null, name: string|null, start_day_index: int, starts_on: string|null, ends_on: string|null, is_active: bool}>}>
+     * @return list<array{sso_id: int, name: string, pattern: string|null, is_active: bool, cycle_days: int, anchor_date: string, color: string|null, show_on_calendar: bool, blocks: list<array{day_index: int, start_time: string|null, duration_minutes: int|null, span_days: int|null, label: string|null}>, assignments: list<array{sso_id: int, assignable_type: string, unit_id: int|null, user_id: int|null, name: string|null, start_day_index: int, starts_on: string|null, ends_on: string|null, is_active: bool}>}>
      */
     public function all(int $localCompanyId, bool $activeOnly = true): array
     {
@@ -102,7 +107,7 @@ class MirroredRotations
      * One rotation of the company in RotationCalendar's shape plus its name
      * and assignments, or null (unknown, another company's, not mirrored).
      *
-     * @return array{sso_id: int, name: string, pattern: string|null, is_active: bool, cycle_days: int, anchor_date: string, color: string|null, show_on_calendar: bool, blocks: list<array{day_index: int, start_time: string, duration_minutes: int, label: string|null}>, assignments: list<array{sso_id: int, assignable_type: string, unit_id: int|null, user_id: int|null, name: string|null, start_day_index: int, starts_on: string|null, ends_on: string|null, is_active: bool}>}|null
+     * @return array{sso_id: int, name: string, pattern: string|null, is_active: bool, cycle_days: int, anchor_date: string, color: string|null, show_on_calendar: bool, blocks: list<array{day_index: int, start_time: string|null, duration_minutes: int|null, span_days: int|null, label: string|null}>, assignments: list<array{sso_id: int, assignable_type: string, unit_id: int|null, user_id: int|null, name: string|null, start_day_index: int, starts_on: string|null, ends_on: string|null, is_active: bool}>}|null
      */
     public function rotation(int $localCompanyId, int $ssoRotationId): ?array
     {
@@ -128,40 +133,48 @@ class MirroredRotations
             return [];
         }
 
-        $rows = $this->rotations($localCompanyId)
-            ->whereNotNull(RotationMirror::SSO_ID_COLUMN)
-            ->where('is_active', true)
-            ->when($ssoRotationId !== null, fn (Builder $query) => $query->where(RotationMirror::SSO_ID_COLUMN, $ssoRotationId))
-            ->get()
-            ->all();
-
-        $windows = [];
-
-        foreach ($this->load($rows) as $rotation) {
-            foreach ($rotation['assignments'] as $assignment) {
-                if (! $assignment['is_active']
-                    || ($ssoUnitId !== null && $assignment['unit_id'] !== $ssoUnitId)
-                    || ($ssoUserId !== null && $assignment['user_id'] !== $ssoUserId)) {
-                    continue;
-                }
-
-                foreach (RotationCalendar::windows($rotation, $assignment, $from, $to, $timezone) as $window) {
-                    $windows[] = [
-                        'rotation_id' => $rotation['sso_id'],
-                        'rotation_name' => $rotation['name'],
-                        'assignment_id' => $assignment['sso_id'],
-                        'assignable_type' => $assignment['assignable_type'],
-                        'unit_id' => $assignment['unit_id'],
-                        'user_id' => $assignment['user_id'],
-                        'name' => $assignment['name'],
-                    ] + $window;
-                }
-            }
-        }
+        $windows = $this->expand(
+            $localCompanyId,
+            $ssoUnitId,
+            $ssoUserId,
+            $ssoRotationId,
+            fn (array $rotation, array $assignment): array => RotationCalendar::windows($rotation, $assignment, $from, $to, $timezone),
+        );
 
         usort($windows, fn (array $a, array $b): int => [$a['starts_at'], $a['rotation_id'], $a['assignment_id']] <=> [$b['starts_at'], $b['rotation_id'], $b['assignment_id']]);
 
         return $windows;
+    }
+
+    /**
+     * Every on-duty day of the local dates $from..$to (inclusive), with the
+     * same scoping as windows(): active rotations and assignments only,
+     * optionally one unit, one person or one rotation (SSO ids). Covers
+     * every block, with or without a time, so it is the read for rotations
+     * that are only the days a pattern works (UNI-2452); the app supplies
+     * the shift times. A turn that started before $from and still covers
+     * it is included. Ordered by date, rotation, assignment. Pure date
+     * arithmetic, so no time zone.
+     *
+     * @return list<array{rotation_id: int, rotation_name: string, assignment_id: int, assignable_type: string, unit_id: int|null, user_id: int|null, name: string|null, date: string, day_index: int, label: string|null, span_days: int}>
+     */
+    public function days(int $localCompanyId, string $from, string $to, ?int $ssoUnitId = null, ?int $ssoUserId = null, ?int $ssoRotationId = null): array
+    {
+        if (! $this->available()) {
+            return [];
+        }
+
+        $days = $this->expand(
+            $localCompanyId,
+            $ssoUnitId,
+            $ssoUserId,
+            $ssoRotationId,
+            fn (array $rotation, array $assignment): array => RotationCalendar::onDays($rotation, $assignment, $from, $to),
+        );
+
+        usort($days, fn (array $a, array $b): int => [$a['date'], $a['rotation_id'], $a['assignment_id']] <=> [$b['date'], $b['rotation_id'], $b['assignment_id']]);
+
+        return $days;
     }
 
     /**
@@ -176,6 +189,64 @@ class MirroredRotations
         $rotation = $this->rotation($localCompanyId, $ssoRotationId);
 
         return $rotation === null ? [] : RotationCalendar::windows($rotation, ['start_day_index' => $startDayIndex], $from, $to, $timezone);
+    }
+
+    /**
+     * The on-duty days of one rotation for an assignee that is not one of
+     * its SSO assignments (a Crew template run on the rotation directly),
+     * or the bare pattern when $startDayIndex is 0: days()'s counterpart of
+     * patternWindows().
+     *
+     * @return list<array{date: string, day_index: int, label: string|null, span_days: int}>
+     */
+    public function patternDays(int $localCompanyId, int $ssoRotationId, int $startDayIndex, string $from, string $to): array
+    {
+        $rotation = $this->rotation($localCompanyId, $ssoRotationId);
+
+        return $rotation === null ? [] : RotationCalendar::onDays($rotation, ['start_day_index' => $startDayIndex], $from, $to);
+    }
+
+    /**
+     * Runs $calendar for every active assignment of the company's active
+     * rotations that passes the filters, each row prefixed with SSO's ids.
+     *
+     * @param  Closure(array<string, mixed>, array<string, mixed>): list<array<string, mixed>>  $calendar
+     * @return list<array<string, mixed>>
+     */
+    private function expand(int $localCompanyId, ?int $ssoUnitId, ?int $ssoUserId, ?int $ssoRotationId, Closure $calendar): array
+    {
+        $rows = $this->rotations($localCompanyId)
+            ->whereNotNull(RotationMirror::SSO_ID_COLUMN)
+            ->where('is_active', true)
+            ->when($ssoRotationId !== null, fn (Builder $query) => $query->where(RotationMirror::SSO_ID_COLUMN, $ssoRotationId))
+            ->get()
+            ->all();
+
+        $expanded = [];
+
+        foreach ($this->load($rows) as $rotation) {
+            foreach ($rotation['assignments'] as $assignment) {
+                if (! $assignment['is_active']
+                    || ($ssoUnitId !== null && $assignment['unit_id'] !== $ssoUnitId)
+                    || ($ssoUserId !== null && $assignment['user_id'] !== $ssoUserId)) {
+                    continue;
+                }
+
+                foreach ($calendar($rotation, $assignment) as $entry) {
+                    $expanded[] = [
+                        'rotation_id' => $rotation['sso_id'],
+                        'rotation_name' => $rotation['name'],
+                        'assignment_id' => $assignment['sso_id'],
+                        'assignable_type' => $assignment['assignable_type'],
+                        'unit_id' => $assignment['unit_id'],
+                        'user_id' => $assignment['user_id'],
+                        'name' => $assignment['name'],
+                    ] + $entry;
+                }
+            }
+        }
+
+        return $expanded;
     }
 
     private function rotations(int $localCompanyId): Builder
@@ -220,8 +291,9 @@ class MirroredRotations
             'show_on_calendar' => (bool) ($row->show_on_calendar ?? false),
             'blocks' => ($blocks->get($row->id) ?? collect())->map(fn (object $block): array => [
                 'day_index' => (int) $block->day_index,
-                'start_time' => substr((string) $block->start_time, 0, 5),
-                'duration_minutes' => (int) $block->duration_minutes,
+                'start_time' => $block->start_time === null ? null : substr((string) $block->start_time, 0, 5),
+                'duration_minutes' => $block->duration_minutes === null ? null : (int) $block->duration_minutes,
+                'span_days' => isset($block->span_days) ? (int) $block->span_days : null,
                 'label' => $block->label,
             ])->values()->all(),
             'assignments' => ($assignments->get($row->id) ?? collect())->map(fn (object $assignment): array => [

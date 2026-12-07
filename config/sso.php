@@ -477,6 +477,42 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Health endpoint (GET /api/internal/health, CORE_APP_API_KEY)
+    |--------------------------------------------------------------------------
+    |
+    | version        the deployed commit; Laravel Cloud sets
+    |                LARAVEL_CLOUD_COMMIT_SHA. Falls back to sentry.release
+    | budget_ms      the whole answer's budget; checks not started by then
+    |                are reported as not run
+    | check_timeout_ms / storage_timeout_ms  per check; slower = ok: false
+    | storage        write, read and delete a tiny file on the default disk.
+    |                Turn off when the web process cannot write to it
+    | queues         queue names on the default queue connection to size
+    | scheduler_heartbeat  a one-line closure scheduled every minute (only on
+    |                channels allowed to schedule) that the endpoint reads
+    | scheduler_overdue_seconds  heartbeat older than this = overdue
+    | slow_queries   record queries slower than slow_query_ms (normalized
+    |                SQL only, no values) in hourly cache slots, 24 h rolling
+    | slow_query_max_statements  distinct statements kept per hourly slot;
+    |                the smallest fold into an "other" total
+    |
+    */
+    'health' => [
+        'version' => env('LARAVEL_CLOUD_COMMIT_SHA'),
+        'budget_ms' => 2000,
+        'check_timeout_ms' => 500,
+        'storage_timeout_ms' => 1000,
+        'storage' => env('SSO_HEALTH_STORAGE_CHECK', true),
+        'queues' => ['default'],
+        'scheduler_heartbeat' => true,
+        'scheduler_overdue_seconds' => 180,
+        'slow_queries' => env('SSO_HEALTH_SLOW_QUERIES', true),
+        'slow_query_ms' => (int) env('SSO_HEALTH_SLOW_QUERY_MS', 500),
+        'slow_query_max_statements' => 200,
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Routes
     |--------------------------------------------------------------------------
     |

@@ -309,7 +309,10 @@ class SsoServiceProvider extends ServiceProvider
 
         $this->callAfterResolving(Schedule::class, function (Schedule $schedule): void {
             $this->scheduleMasterDataResync($schedule);
+            $this->scheduleHealthHeartbeat($schedule);
         });
+
+        $this->recordSlowQueries();
 
         $this->loadMigrationsFrom(__DIR__.'/../database/migrations');
 
@@ -401,6 +404,38 @@ class SsoServiceProvider extends ServiceProvider
 
         if ($enabled) {
             URL::forceScheme('https');
+        }
+    }
+
+    /**
+     * The health endpoint's scheduler check reads this heartbeat. Only on
+     * channels allowed to schedule; elsewhere the endpoint answers
+     * `expected: false`.
+     */
+    protected function scheduleHealthHeartbeat(Schedule $schedule): void
+    {
+        if (! config('sso.health.scheduler_heartbeat', true) || ! Release\ScheduleGuard::allowsSchedule()) {
+            return;
+        }
+
+        $schedule->call(fn () => Health\SchedulerHeartbeat::beat())
+            ->everyMinute()
+            ->name(Health\SchedulerHeartbeat::EVENT_NAME);
+    }
+
+    /**
+     * Exact slow-query totals for the health endpoint. One comparison per
+     * query below the threshold; never throws.
+     */
+    protected function recordSlowQueries(): void
+    {
+        try {
+            $recorder = Health\SlowQueryRecorder::register($this->app->make('events'));
+
+            if ($recorder !== null) {
+                $this->app->instance(Health\SlowQueryRecorder::class, $recorder);
+            }
+        } catch (\Throwable) {
         }
     }
 

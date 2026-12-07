@@ -5,9 +5,11 @@ namespace Unified\SsoClient\Tests\Feature\Release;
 use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use RuntimeException;
+use Unified\SsoClient\Health\SchedulerHeartbeat;
 use Unified\SsoClient\Release\ChannelGuardedSchedule;
 use Unified\SsoClient\Release\ScheduleGuard;
 use Unified\SsoClient\Security\Jobs\SendSecurityEventToUnified;
@@ -65,7 +67,9 @@ class ScheduleGuardTest extends TestCase
     {
         config(['sso.release.channel' => 'stable']);
 
-        $this->assertCount(1, $this->freshSchedule()->dueEvents($this->app));
+        $due = $this->freshSchedule()->dueEvents($this->app)->map(fn (Event $event): ?string => $event->description)->all();
+
+        $this->assertContains('guard-test-entry', $due);
 
         Artisan::call('schedule:run');
 
@@ -123,11 +127,34 @@ class ScheduleGuardTest extends TestCase
 
         $schedule = $this->freshSchedule();
 
-        $this->assertCount(1, $schedule->events());
+        $this->assertContains('guard-test-entry', array_map(fn (Event $event): ?string => $event->description, $schedule->events()));
 
         Artisan::call('schedule:list');
 
         $this->assertStringContainsString('guard-test-entry', Artisan::output());
+    }
+
+    public function test_the_health_heartbeat_is_scheduled_only_where_scheduling_is_allowed(): void
+    {
+        $names = fn (): array => array_map(fn (Event $event): ?string => $event->description, $this->freshSchedule()->events());
+
+        $this->assertContains(SchedulerHeartbeat::EVENT_NAME, $names());
+
+        config(['sso.release.channel' => 'beta']);
+        $this->assertNotContains(SchedulerHeartbeat::EVENT_NAME, $names());
+
+        config(['sso.release.channel' => 'stable', 'sso.health.scheduler_heartbeat' => false]);
+        $this->assertNotContains(SchedulerHeartbeat::EVENT_NAME, $names());
+    }
+
+    public function test_the_heartbeat_writes_when_the_schedule_runs(): void
+    {
+        config(['cache.default' => 'array']);
+
+        $this->freshSchedule();
+        Artisan::call('schedule:run');
+
+        $this->assertEqualsWithDelta(time(), Cache::get(SchedulerHeartbeat::key()), 5);
     }
 
     public function test_an_unset_channel_on_a_normal_host_runs(): void

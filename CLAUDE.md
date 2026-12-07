@@ -18,7 +18,7 @@ Auto-discovered via `SsoServiceProvider`; config published as `config/sso.php` +
 Every app on the platform (about 14) installs this package from GitHub `dev-main`; SSO itself installs
 it too (with `proxy => false` / `bundle_source => local`). It owns: the OAuth login and user/company/role
 sync, the webhook endpoint apps receive SSO events on, the internal `CORE_APP_API_KEY` routes (agency
-status, settings rail, roster, dashboard, assistant tools), the Unified Assistant drawer and proxy,
+status, health, settings rail, roster, dashboard, assistant tools), the Unified Assistant drawer and proxy,
 metrics / AI usage / security events, Sentry context tags (user, agency, app, channel), the `twilio-comms` mail transport, session actions and security
 headers, the master data mirrors, and release channels. Tests are PHPUnit (`composer test`) plus the
 widget's TypeScript tests (`npm run typecheck`, `npm run build` for `dist/assistant.js`).
@@ -64,7 +64,7 @@ the area your task touches before you change it (table below).
 |---|---|---|
 | `docs/agents/auth-and-user-sync.md` | OAuth login, `SsoSingleFlight`, `SsoUserSynchronizer`, `SyncsCompanyRoles`, roster reconcile, timezone, package migrations | `SsoClient`, login/callback/refresh, `/api/user` payload, company switch, roles per company, staff roles, `users.sso_id`, `/api/internal/roster/*`, timezone |
 | `docs/agents/webhooks.md` | `POST /api/sso/provision` and every event it handles | `SsoWebhookController`, any webhook event name, `device.revoked`, trial seed or purge, HMAC |
-| `docs/agents/internal-endpoints.md` | Agency status, settings rail, dashboard and action endpoints | `/api/internal/agency-status/*`, `/api/internal/settings/*`, `AgencyStatusProvider`, `/api/sso/dashboard`, `dashboard_provider` |
+| `docs/agents/internal-endpoints.md` | Agency status, settings rail, dashboard and action endpoints, health endpoint | `/api/internal/health`, `src/Health/**`, `/api/internal/agency-status/*`, `/api/internal/settings/*`, `AgencyStatusProvider`, `/api/sso/dashboard`, `dashboard_provider` |
 | `docs/agents/assistant-drawer.md` | Assistant overview and the drawer widget | `resources/assistant/**`, `dist/assistant.js`, `<x-unified-assistant />`, launcher, callout, walkthrough, rating, uploads |
 | `docs/agents/assistant-our-team.md` | Talk to our team, live replies, read receipts, one problem per conversation, automated updates, website visitors | escalate, support, `*-CONTRACT.md`, conversations list, Halligan, `ASSISTANT_VISITOR_MODE` |
 | `docs/agents/assistant-proxy-and-tools.md` | `/assistant/*` proxy, the tool contract, wording, tests, install sweep | `src/Assistant/**`, `AssistantToolProvider`, `AssistantTool`, hidden or visitor tools, writing a tool, `tests/Feature/Assistant/*` |

@@ -1,8 +1,8 @@
-# Internal endpoints: agency status, settings rail, dashboard
+# Internal endpoints: agency status, settings rail, dashboard, health
 
 Moved verbatim from this repo's `CLAUDE.md` on 2026-11-30. Covers: The `CORE_APP_API_KEY` routes the package registers for SSO to call: agency status, the settings rail, and the SSO dashboard widget and action endpoints.
 
-Read when your task touches: `/api/internal/agency-status/*`, `/api/internal/settings/*`, `AgencyStatusProvider`, settings rail, `POST /api/sso/dashboard`, dashboard widgets, `dashboard_provider`, dashboard actions.
+Read when your task touches: `/api/internal/health`, `src/Health/**`, slow queries, scheduler heartbeat, `/api/internal/agency-status/*`, `/api/internal/settings/*`, `AgencyStatusProvider`, settings rail, `POST /api/sso/dashboard`, dashboard widgets, `dashboard_provider`, dashboard actions.
 
 ---
 
@@ -158,3 +158,77 @@ Read when your task touches: `/api/internal/agency-status/*`, `/api/internal/set
   answer (e.g. "no such run", "not configured"). A handler that throws gets a generic
   `{"error": "Action failed"}` 500 (no header); the log records the action name, `sso_company_id` /
   `company_id` when present, and the exception, never the payload (it can carry PHI).
+
+## Health endpoint (`GET /api/internal/health`, 2026-12-07)
+
+The DevOps app's Health page asks every app for its own vital signs instead of relying on what Sentry samples.
+Registered by the package (`routes/sso.php`, name `sso.health`) behind `ValidateCoreApiKey`, like agency status.
+**Apps add nothing.** Code: `src/Health/*`. Tests: `tests/Feature/Health/*`.
+
+**Always 200 JSON with `Cache-Control: no-store`.** An unhealthy app says so in the body (`ok: false` overall and
+on the failing block); if the report itself cannot be built the answer is `{app_slug, ok: false, error, time}`.
+Every failure is a fixed sentence (`HealthReport::ERRORS`, `TIMED_OUT`, `OUT_OF_BUDGET`, `DATABASE_DOWN`), never an
+exception message, value, host, credential or user id.
+
+```json
+{
+  "app_slug": "crew-scheduling", "channel": "stable", "version": "9f2c1e7", "environment": "production",
+  "php": "8.4.14", "laravel": "13.44.1", "time": "2026-12-07T15:04:05Z", "ok": true, "duration_ms": 41.2,
+  "database": {"ok": true, "latency_ms": 6.1, "connect_ms": 4.9, "query_ms": 0.8},
+  "cache": {"ok": true, "latency_ms": 1.2, "store": "redis"},
+  "queues": {"ok": true, "latency_ms": 2.3, "connection": "database", "driver": "database",
+             "queues": {"default": {"waiting": 3, "delayed": 0, "reserved": 1, "oldest_waiting_seconds": 12, "capped": false}}},
+  "failed_jobs": {"ok": true, "latency_ms": 1.0, "last_24h": 2, "capped": false, "newest_failed_at": "2026-12-07T14:31:00Z"},
+  "scheduler": {"ok": true, "latency_ms": 0.2, "expected": true, "last_heartbeat_at": "2026-12-07T15:04:00Z", "seconds_since": 5, "overdue": false},
+  "slow_queries": {"ok": true, "latency_ms": 0.6, "threshold_ms": 500, "window_hours": 24, "total_count": 17, "total_ms": 14210.4,
+                   "distinct_statements": 4, "top": [{"sql": "select * from `shifts` where `company_id` = ? and `starts_at` > ?",
+                   "context": "route: schedule.index", "count": 9, "total_ms": 8102.3, "avg_ms": 900.3, "max_ms": 1840.0, "p95_ms": 1840.0}]},
+  "storage": {"ok": true, "latency_ms": 88.4, "disk": "private"}
+}
+```
+
+**Checks, in order** (cheap first, the bucket write last). Each is timed against `sso.health.check_timeout_ms`
+(500; storage `storage_timeout_ms` 1000) and the whole answer against `budget_ms` (2000): a check that overran is
+`ok: false` with `TIMED_OUT`, checks not started once the budget is spent are `OUT_OF_BUDGET`. PHP cannot interrupt a
+blocking call, so these limits are measured, not enforced, with one real exception: the database check runs on a
+throwaway copy of the default connection with `PDO::ATTR_TIMEOUT => 1`, so an unreachable server costs about a second.
+When the database check fails, `queues` (database driver) and `failed_jobs` are `DATABASE_DOWN` without being run.
+- `database`: connect + `select 1` on that probe copy (purged afterwards).
+- `cache`: put / get / forget of a random `sso:health:probe:*` key on the default store.
+- `queues`: the default queue connection, each name in `sso.health.queues` (default `['default']`). **database**
+  driver: counts read at most 10,000 rows through the `queue` index (`capped: true` beyond), oldest waiting job by
+  primary key, age from `available_at`. **redis**: `LLEN` / `ZCARD` (Laravel 12+ through the queue's
+  `pendingSize()` etc.; Laravel 11 from the same keys); oldest age needs Laravel 12+'s `createdAt` in the payload, so
+  it is null on Laravel 11. **Every other driver** (sqs, beanstalkd, sync, null): all fields null, `ok: true`.
+- `failed_jobs`: `database` / `database-uuids` failer only: newest 1,001 rows by primary key, counted inside 24 h
+  (`capped: true` past 1,000) and the newest `failed_at`. Another failer driver or no table: the whole block is `null`.
+- `scheduler`: reads the heartbeat (below). `expected: false` (and `ok` / `overdue` null) on a channel that may not
+  schedule (Release\ScheduleGuard) or with `scheduler_heartbeat` off; overdue after `scheduler_overdue_seconds` (180)
+  or when no heartbeat was ever written.
+- `slow_queries`: the recorder's last 24 hourly slots (below); `null` when switched off.
+- `storage`: write, read and delete `.sso-health/<random>.txt` on the default disk; `null` when `sso.health.storage`
+  (`SSO_HEALTH_STORAGE_CHECK`) is false, for apps whose web process cannot write that disk.
+
+`version` is `sso.health.version` (`LARAVEL_CLOUD_COMMIT_SHA`) else `sentry.release`, else null.
+
+**Scheduler heartbeat.** `SsoServiceProvider::scheduleHealthHeartbeat()` adds an every-minute closure named
+`sso:health-heartbeat` that writes `time()` to the cache key `sso:health:scheduler:<channel>` (channel in the key:
+stable and beta share one cache). Registered only where `ScheduleGuard::allowsSchedule()`. An app test that counts
+its schedule's entries sees one more on stable.
+
+**Slow-query recorder (`Health\SlowQueryRecorder`).** A `QueryExecuted` listener registered in every app (switch:
+`sso.health.slow_queries` / `SSO_HEALTH_SLOW_QUERIES`). Below `slow_query_ms` (`SSO_HEALTH_SLOW_QUERY_MS`, 500) it
+does one float comparison: measured at about 190 to 380 ns per query on Laravel 11 to 13 (the test suite prints it,
+`test_overhead_below_the_threshold_is_tiny`), against roughly 350 to 550 ns for Laravel's own event dispatch. A slow
+query's SQL is normalized (`SqlNormalizer`: quoted strings, numbers, hex and, on MySQL, double-quoted tokens become
+`?`; `IN (...)` and multi-row `VALUES` collapse; capped at 300 characters). Bindings are never read. Context is
+`route: <name>` (or `METHOD /uri-pattern`), `command: <name>`, `job: <class>` or `unknown`. The buffer is written once
+at the end of the request or command (`terminating`, once per application instance so each Octane request gets its
+own), after each queue job, or after 50 slow queries, into the hourly cache slot `sso:health:slow-queries:<channel>:<YmdH>`
+under a 1-second cache lock (on lock timeout a long-running process keeps the buffer for its next flush). A slot keeps
+`slow_query_max_statements` (200) statements; the smallest by total time fold into an `other` total, so `total_count`
+stays exact. The p95 is approximate (fixed buckets 100 ms to 60 s, never above the max). Nothing in it throws.
+
+**How DevOps calls it.** One `GET {base}/api/internal/health` per app per sweep with `Authorization: Bearer
+<CORE_APP_API_KEY>` (or `X-API-KEY`), timeout about 5 s. `{base}` is the deployment's own address: stable's
+`APP_URL` / `RELEASE_STABLE_URL`, beta's `RELEASE_BETA_URL`, alpha's own address. Each answer names its `channel`.

@@ -288,8 +288,8 @@ Read when your task touches: `MasterData\Facilities`, `Medications`, `Procedures
     SSO Settings > Units (Review differences); set the flag; `sso:resync-master-data units`; make the app's
     unit editor read-only with "Edit in Settings".
 - **Rotations mirror** (`MasterData\Rotations`, units-rotations plan phase 4, SSO PR #176). A rotation is a
-  repeating day cycle (`cycle_days`, `anchor_date` = company-local "day 1") with timed blocks (`day_index`,
-  `start_time` HH:MM naive wall clock, `duration_minutes`), assigned to units and people
+  repeating day cycle (`cycle_days`, `anchor_date` = company-local "day 1") with blocks (`day_index`,
+  `start_time` HH:MM naive wall clock or null, `duration_minutes` or null, `span_days` or null), assigned to units and people
   (`assignable_type` unit|user, `start_day_index` = **the cycle day the assignee is on at the anchor date**,
   `starts_on`, `ends_on`). Registry key `rotations`, flag `SSO_MASTER_DATA_ROTATIONS`, publish tag
   `sso-master-data-rotations`, `SettingEntity::Rotations` -> `/system/rotations`.
@@ -307,7 +307,7 @@ Read when your task touches: `MasterData\Facilities`, `Medications`, `Procedures
     ARE SSO's) and `linkPushed()` records each mapping (Crew: `shift_templates.sso_rotation_id`). The
     standard projection pushes nothing. SSO's `unresolved_units` is printed as a table.
   - `Unified\SsoClient\Rotations\RotationCalendar` is SSO's `App\Support\Rotations\RotationCalendar` copied
-    unchanged (D6: a block ends at start wall clock + duration as wall clock; `elapsed_minutes` is the real
+    unchanged plus UNI-2452's days-only additions (D6: a block ends at start wall clock + duration as wall clock; `elapsed_minutes` is the real
     length). `tests/Fixtures/rotations/golden.json` is SSO's file byte for byte and
     `tests/Unit/Rotations/RotationCalendarTest.php` runs it: change both repos together or not at all.
   - `Rotations\MirroredRotations` reads the mirror for one local company: `options()` (picker rows with
@@ -329,6 +329,22 @@ Read when your task touches: `MasterData\Facilities`, `Medications`, `Procedures
     skips files already present, so only the new stub lands), then `sso:resync-master-data rotations` to
     fill the new columns. A new rotation column always ships as a new stub under the same tag; never edit
     the published create stub expecting apps to see it.
+  - Days-only rotations (UNI-2452, decision 2026-12-07): a rotation is the DAYS a pattern works; Crew
+    Scheduling templates own shift times. A block may arrive with no `start_time` / `duration_minutes`
+    and with `span_days` (1..4, calendar days one turn covers). Stub
+    `2026_12_07_100000_allow_rotation_blocks_without_times` (same tag) makes both time columns nullable
+    and adds `span_days`: loosening only, no row rewritten, a no-op without the blocks table. After it a
+    timeless block is stored with null times (never `00:00` / 0, which expanded to a zero-length window at
+    midnight or vanished); before it the mirror still falls back to `00:00` / 0 so the delivery lands.
+    Blocks with a time are stored exactly as before, and `span_days` is null unless SSO sends 1..4.
+  - `RotationCalendar::windows()` skips blocks without a time and is otherwise unchanged.
+    `RotationCalendar::onDays($rotation, $assignment, $from, $to)` lists every on-duty local date
+    (`date`, `day_index`, `label`, `span_days`), timed or not, with the same cycle day and assignment
+    bounds and no time zone; `span_days` = given, else `ceil(duration_minutes / 1440)` min 1, else 1, and
+    a turn that started before `$from` and still covers it is listed. Readers: `MirroredRotations::days()`
+    (windows()'s filters, no time zone) and `patternDays()`. Block rows from `rotation()` / `all()` carry
+    nullable `start_time` / `duration_minutes` plus `span_days`. The golden file gained timeless `cases`
+    and a `day_cases` list; SSO's copy of the calendar and fixture follows in UNI-2455.
 - **Other agencies mirror** (`MasterData\OtherAgencies\OtherAgencyMirror` on `ProjectedMirror`, modeled on
   contacts; Non-Agency Crew work, Pine Grove 2026-11). SSO's agency-owned list of the agencies its crews work
   with (mutual aid, intercepts), picked from the state's agency list or added by hand, edited in SSO

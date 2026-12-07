@@ -439,6 +439,15 @@ return [
     |                that may keep pages in place and answer the move itself
     |                (an app that holds work in the browser drains it on the
     |                old address first). null = the package's own answers
+    | schedule_channels  the channels whose scheduler may run anything. On
+    |                any other channel schedule:run / schedule:work find
+    |                nothing due and the package schedules none of its own
+    |                entries (schedule:list still lists). Widen only on
+    |                purpose, e.g. ['stable', 'alpha'] for an app whose alpha
+    |                (its own database) needs its scheduled jobs
+    | channel_host_markers  backstop for a lost APP_CHANNEL: when the channel
+    |                reads stable but app.url's host contains one of these,
+    |                nothing scheduled runs and the mismatch is reported once
     |
     | An app's own config/sso.php may set any one of these keys alone; the
     | rest keep the package defaults (merged key by key, urls and queues
@@ -462,6 +471,8 @@ return [
         'unmapped_queues' => 'beta',
         'guard' => null,
         'hand_off' => null,
+        'schedule_channels' => ['stable'],
+        'channel_host_markers' => ['-alpha.', '-beta.'],
     ],
 
     /*

@@ -101,6 +101,8 @@ class SsoServiceProvider extends ServiceProvider
         $this->app->singleton(SsoClient::class);
         $this->app->singleton(SsoSessionState::class);
 
+        $this->guardScheduleByReleaseChannel();
+
         $this->app->bindIf(SsoUserSynchronizerContract::class, SsoUserSynchronizer::class);
 
         // Locations mirror: Crew-Scheduling's `locations` shape unless the app
@@ -175,6 +177,25 @@ class SsoServiceProvider extends ServiceProvider
         if (is_string($toolProvider = config('sso.assistant.tool_provider')) && $toolProvider !== '') {
             $this->app->bindIf(AssistantToolProvider::class, $toolProvider);
         }
+    }
+
+    /**
+     * Only the release channels in `sso.release.schedule_channels` (default
+     * stable) run scheduled work, whatever the app's routes/console.php
+     * says (Release\ScheduleGuard). The extender runs when the kernel first
+     * builds the schedule, before anything is added to it. A schedule that
+     * was already resolved is left alone (swapping it would split the
+     * entries between two instances) and the miss is logged once.
+     */
+    protected function guardScheduleByReleaseChannel(): void
+    {
+        if ($this->app->resolved(Schedule::class)) {
+            Release\ScheduleGuard::reportInstallFailure(new \LogicException('The schedule was resolved before the package registered.'));
+
+            return;
+        }
+
+        $this->app->extend(Schedule::class, fn (Schedule $schedule): Schedule => Release\ScheduleGuard::guard($schedule));
     }
 
     /**
@@ -390,7 +411,7 @@ class SsoServiceProvider extends ServiceProvider
      */
     protected function scheduleMasterDataResync(Schedule $schedule): void
     {
-        if (! config('sso.master_data.schedule_resync', true)) {
+        if (! config('sso.master_data.schedule_resync', true) || ! Release\ScheduleGuard::allowsSchedule()) {
             return;
         }
 

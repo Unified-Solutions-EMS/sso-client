@@ -206,8 +206,42 @@ What each dispatch style needs:
 name). Beta: `queue:work --queue=beta` with the same connection, `--timeout`, `--tries` / `--backoff` and
 `--max-time` as stable's worker, so a beta agency's job is run the way a stable agency's is. Both deployments keep
 the SAME queue connection settings (do not point beta's `REDIS_QUEUE` / `SQS_QUEUE` / `DB_QUEUE` at `beta`): a
-stable agency's job dispatched on beta is left on the connection default, which must be stable's queue. Only stable runs the scheduler (DEV_GUIDELINES §21), so
+stable agency's job dispatched on beta is left on the connection default, which must be stable's queue. Only stable runs the scheduler (DEV_GUIDELINES §21, enforced by the package, see "Scheduler guard" below), so
 scheduled work for beta agencies runs on stable's code unless the job it dispatches is routed.
+
+**Scheduler guard (package-wide, 2026-12-07).** Beta shares production's database, queues and cache, so a scheduler
+switched on there would run every scheduled entry against production data from the release candidate's code, on top
+of stable's own runs. The package makes that impossible whatever an app's `routes/console.php` says:
+- **`sso.release.schedule_channels`** (default `['stable']`) lists the channels whose scheduler may run anything. On
+  any other channel `schedule:run` (and `schedule:work`, which starts `schedule:run` each minute) finds nothing due and
+  prints "No scheduled commands are ready to run.", and the package registers none of its own entries
+  (`sso:resync-master-data`). `schedule:list`, `schedule:test` and code that reads
+  `$schedule->events()` see every entry as before.
+- **How:** `SsoServiceProvider::guardScheduleByReleaseChannel()` adds a container extender to `Schedule::class`. Laravel's
+  console kernel builds a plain `Schedule` in `resolveConsoleSchedule()` (`new Schedule`), so the class cannot be chosen;
+  the extender copies that instance (every non-static property, private ones included, by reflection) into
+  `Release\ChannelGuardedSchedule`, whose `dueEvents()` answers an empty collection when `Release\ScheduleGuard::allowsSchedule()`
+  is false. Extenders run inside `Container::resolve()` before the instance is stored and before any `afterResolving`
+  callback, so Laravel 11/12's `withSchedule` (`Artisan::starting` + `make`), Laravel 13's `withSchedule`
+  (`afterResolving`), the `Schedule` facade in `routes/console.php`, an app console kernel's `schedule()` and the
+  package's own `callAfterResolving` all see the one guarded instance. Checked against Laravel 11.57, 12.75 and 13.45
+  (the full package suite on each).
+- **Fails safe.** If the schedule was already resolved when the package registered, or the copy throws (a future
+  framework property that reflection cannot write), the original schedule is kept, nothing breaks, and
+  `ScheduleGuard: could not install the release-channel schedule guard` is logged once per process. The app's own
+  `routes/console.php` guard still applies then.
+- **Lost `APP_CHANNEL` backstop.** An unset channel reads as stable. When it reads stable but `app.url`'s host contains
+  one of `sso.release.channel_host_markers` (default `['-alpha.', '-beta.']`, the platform's naming for channel sites),
+  nothing scheduled runs and the mismatch is reported once per process: a log warning and a `release.channel_host_mismatch`
+  security event (`warning`, context `{channel, host_marker}`, no host). Production hosts never carry a marker, so
+  this cannot stop a real production scheduler. A channel set to `beta` or `alpha` is trusted as written.
+- **Widening (deliberate only).** An app whose alpha (its own database) needs its scheduled jobs sets
+  `'release' => ['schedule_channels' => ['stable', 'alpha']]` in its own `config/sso.php` (merged over the defaults, the
+  list is taken whole). The app's own `routes/console.php` guard (`ReleaseChannel::current() !== STABLE` returns early)
+  must be loosened to match, or its entries are still never registered there. Never add `beta` while beta shares
+  production's database.
+
+Tests: `tests/Feature/Release/ScheduleGuardTest.php`, `tests/Feature/MasterData/ScheduledResyncTest.php`.
 
 Beta needs at least as many worker processes as it has classes of work that must not block each other: one
 `beta` worker runs a 30-minute import and the per-minute alerts one after the other. With a map, run one beta

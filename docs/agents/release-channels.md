@@ -215,7 +215,7 @@ of stable's own runs. The package makes that impossible whatever an app's `route
 - **`sso.release.schedule_channels`** (default `['stable']`) lists the channels whose scheduler may run anything. On
   any other channel `schedule:run` (and `schedule:work`, which starts `schedule:run` each minute) finds nothing due and
   prints "No scheduled commands are ready to run.", and the package registers none of its own entries
-  (`sso:resync-master-data`). `schedule:list`, `schedule:test` and code that reads
+  (`sso:resync-master-data`, the health endpoint's `sso:health-heartbeat`). `schedule:list`, `schedule:test` and code that reads
   `$schedule->events()` see every entry as before.
 - **How:** `SsoServiceProvider::guardScheduleByReleaseChannel()` adds a container extender to `Schedule::class`. Laravel's
   console kernel builds a plain `Schedule` in `resolveConsoleSchedule()` (`new Schedule`), so the class cannot be chosen;

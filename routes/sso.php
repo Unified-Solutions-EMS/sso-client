@@ -1,6 +1,7 @@
 <?php
 
 use Illuminate\Support\Facades\Route;
+use Unified\SsoClient\Health\HealthController;
 use Unified\SsoClient\Http\AgencyStatus\AgencyStatusController;
 use Unified\SsoClient\Http\CspReportController;
 use Unified\SsoClient\Http\RosterMembersController;
@@ -42,6 +43,14 @@ Route::post('/api/sso/actions/{action}', SsoActionController::class)
 Route::middleware(ValidateCoreApiKey::class)
     ->get('/api/internal/agency-status/{ssoCompanyId}', AgencyStatusController::class)
     ->name('sso.agency-status');
+
+// Health — CORE_APP_API_KEY auth. The DevOps app's Health page asks every
+// app for its own vital signs (database, cache, storage, queues, failed
+// jobs, scheduler heartbeat, slow queries). Always 200; `ok: false` and
+// fixed sentences in the body when something is wrong.
+Route::middleware(ValidateCoreApiKey::class)
+    ->get('/api/internal/health', HealthController::class)
+    ->name('sso.health');
 
 // Roster members — CORE_APP_API_KEY auth. SSO's nightly roster reconcile
 // (webhooks:reconcile-rosters) asks which of a company's people this app

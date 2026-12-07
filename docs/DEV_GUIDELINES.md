@@ -48,6 +48,13 @@ Every app exposes one shared endpoint that lets SSO ask "what's the state of com
 - **Tenancy:** see §4a — looking up the local company by `sso_company_id` is the canonical "authoritative source" case. `withoutGlobalScopes()` is allowed as long as the very next clause filters by `company_id`.
 - **Vapor:** the endpoint is a sync MySQL read with no `pdo_sqlsrv` requirement, so it works fine on every app regardless of host.
 
+### 2a.1 Health contract (DevOps Health page)
+
+- **Route (provided by `unified/sso-client`):** `GET /api/internal/health`, `CORE_APP_API_KEY` auth through `ValidateCoreApiKey`. **Apps add nothing**: no route, no binding, no env (optional: `SSO_HEALTH_STORAGE_CHECK=false` when the web process cannot write the default disk).
+- **Answer:** always 200 JSON within about 2 s: `app_slug`, `channel`, `version`, `environment`, `php`, `laravel`, `time`, overall `ok`, then one block per check (`database`, `cache`, `storage`, `queues`, `failed_jobs`, `scheduler`, `slow_queries`). A failing check is `{ok: false, error: <fixed sentence>}`; a driver that cannot tell answers `null`. No PHI, SQL values, job payloads, exception messages, hosts or user ids, ever.
+- **Slow queries** are exact counts from a package listener (threshold `SSO_HEALTH_SLOW_QUERY_MS`, default 500), independent of Sentry's sampling. **The scheduler heartbeat** exists only on channels allowed to schedule; beta and alpha report `expected: false`.
+- The DevOps app calls each deployment once per sweep at its own base URL. Detail: the package's `docs/agents/internal-endpoints.md`.
+
 ### 2b. Roles & permissions (RBAC)
 
 Platform-wide RBAC has two axes. **SSO is authoritative for identity, role assignment, and the role-name catalog; each app owns what a role *means*.**

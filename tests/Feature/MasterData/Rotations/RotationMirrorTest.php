@@ -398,6 +398,166 @@ class RotationMirrorTest extends MasterDataTestCase
         $this->assertSame([null, false], [$row->color, (bool) $row->show_on_calendar]);
     }
 
+    private function runTimelessBlocksStub(): void
+    {
+        (require __DIR__.'/../../../../database/master-data/2026_12_07_100000_allow_rotation_blocks_without_times.php')->up();
+    }
+
+    /**
+     * The block columns a reader cares about, without ids and timestamps.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function blockColumns(): array
+    {
+        return DB::table('sso_rotation_blocks')->orderBy('sso_rotation_block_id')->get()
+            ->map(fn (object $block): array => [
+                'sso_rotation_block_id' => (int) $block->sso_rotation_block_id,
+                'uuid' => $block->uuid,
+                'day_index' => (int) $block->day_index,
+                'start_time' => $block->start_time,
+                'duration_minutes' => (int) $block->duration_minutes,
+                'label' => $block->label,
+                'sort_order' => (int) $block->sort_order,
+            ])->all();
+    }
+
+    public function test_the_timeless_stub_loosens_the_times_adds_span_days_and_runs_twice(): void
+    {
+        $this->deliver('rotation.created', $this->rotation(301, '24/48 Blue'));
+        $before = $this->blockColumns();
+
+        $this->runTimelessBlocksStub();
+        $this->runTimelessBlocksStub();
+
+        $this->assertTrue(Schema::hasColumn('sso_rotation_blocks', 'span_days'));
+        $this->assertSame($before, $this->blockColumns(), 'The stub rewrites no row.');
+        $this->assertNull(DB::table('sso_rotation_blocks')->value('span_days'));
+
+        DB::table('sso_rotation_blocks')->insert(['rotation_id' => (int) $this->mirroredRotation($this->companyId, 301)->id, 'day_index' => 1, 'start_time' => null, 'duration_minutes' => null]);
+        $this->assertSame(1, DB::table('sso_rotation_blocks')->whereNull('start_time')->whereNull('duration_minutes')->count());
+    }
+
+    public function test_the_timeless_stub_does_nothing_without_the_rotations_mirror(): void
+    {
+        Schema::drop('sso_rotation_blocks');
+
+        $this->runTimelessBlocksStub();
+
+        $this->assertFalse(Schema::hasTable('sso_rotation_blocks'));
+    }
+
+    public function test_an_old_format_payload_mirrors_and_expands_exactly_as_before_the_stub(): void
+    {
+        $this->deliver('rotation.created', $this->rotation(301, '24/48 Blue'));
+        $reader = app(MirroredRotations::class);
+        $blocks = $this->blockColumns();
+        $windows = $reader->windows($this->companyId, '2026-01-01', '2026-01-31', 'America/New_York');
+
+        $this->runTimelessBlocksStub();
+
+        $this->deliver('rotation.updated', $this->rotation(301, '24/48 Blue'))->assertJson(['result' => 'unchanged']);
+        $this->assertSame($blocks, $this->blockColumns());
+        $this->assertSame($windows, app(MirroredRotations::class)->windows($this->companyId, '2026-01-01', '2026-01-31', 'America/New_York'));
+
+        DB::table('sso_rotation_blocks')->delete();
+        DB::table('sso_rotation_assignments')->delete();
+        DB::table('sso_rotations')->delete();
+        $this->deliver('rotation.created', $this->rotation(301, '24/48 Blue'))->assertJson(['result' => 'created']);
+        $this->assertSame($blocks, $this->blockColumns(), 'A fresh delivery of today\'s payload stores the same block.');
+        $this->assertNull(DB::table('sso_rotation_blocks')->value('span_days'));
+    }
+
+    public function test_a_block_without_a_time_is_stored_without_one_and_only_days_list_it(): void
+    {
+        $this->runTimelessBlocksStub();
+
+        $this->deliver('rotation.created', $this->rotation(301, '24/48 Days', [
+            'blocks' => [['id' => 501, 'day_index' => 0, 'label' => null, 'sort_order' => 0]],
+        ]))->assertJson(['result' => 'created']);
+
+        $block = DB::table('sso_rotation_blocks')->first();
+        $this->assertSame([null, null, null], [$block->start_time, $block->duration_minutes, $block->span_days], 'Never 00:00 for 0 minutes.');
+
+        $reader = app(MirroredRotations::class);
+        $this->assertSame([['day_index' => 0, 'start_time' => null, 'duration_minutes' => null, 'span_days' => null, 'label' => null]], $reader->rotation($this->companyId, 301)['blocks']);
+        $this->assertSame([], $reader->windows($this->companyId, '2026-01-05', '2026-01-10', 'America/New_York'));
+
+        $days = $reader->days($this->companyId, '2026-01-05', '2026-01-10');
+        $this->assertSame(
+            [['2026-01-05', 601, 801, null, 1], ['2026-01-07', 602, null, 9001, 1], ['2026-01-08', 601, 801, null, 1], ['2026-01-10', 602, null, 9001, 1]],
+            array_map(fn (array $day): array => [$day['date'], $day['assignment_id'], $day['unit_id'], $day['user_id'], $day['span_days']], $days),
+        );
+        $this->assertSame(['2026-01-05', '2026-01-08'], array_column($reader->days($this->companyId, '2026-01-05', '2026-01-10', ssoUnitId: 801), 'date'));
+        $this->assertSame(['2026-01-07', '2026-01-10'], array_column($reader->days($this->companyId, '2026-01-05', '2026-01-10', ssoUserId: 9001), 'date'));
+        $this->assertSame([], $reader->days($this->companyId, '2026-01-05', '2026-01-10', ssoRotationId: 999));
+        $this->assertSame(
+            [['date' => '2026-01-07', 'day_index' => 0, 'label' => null, 'span_days' => 1], ['date' => '2026-01-10', 'day_index' => 0, 'label' => null, 'span_days' => 1]],
+            $reader->patternDays($this->companyId, 301, 1, '2026-01-05', '2026-01-10'),
+        );
+        $this->assertSame([], $reader->patternDays($this->companyId, 999, 0, '2026-01-05', '2026-01-10'));
+    }
+
+    public function test_a_mixed_rotation_keeps_its_timed_blocks_and_lists_every_day(): void
+    {
+        $this->runTimelessBlocksStub();
+
+        $this->deliver('rotation.created', $this->rotation(301, 'Days and nights', [
+            'cycle_days' => 2,
+            'blocks' => [
+                ['id' => 501, 'day_index' => 0, 'start_time' => '07:00', 'duration_minutes' => 720, 'label' => 'Day'],
+                ['id' => 502, 'day_index' => 1, 'start_time' => null, 'duration_minutes' => null, 'span_days' => 2, 'label' => 'Night'],
+            ],
+            'assignments' => [['id' => 601, 'assignable_type' => 'unit', 'unit_id' => 801, 'start_day_index' => 0, 'starts_on' => '2026-01-06', 'ends_on' => '2026-01-09', 'is_active' => true]],
+        ]));
+
+        $reader = app(MirroredRotations::class);
+
+        $this->assertSame([['2026-01-07', '2026-01-07T07:00:00-05:00'], ['2026-01-09', '2026-01-09T07:00:00-05:00']], array_map(
+            fn (array $window): array => [$window['date'], $window['starts_at']],
+            $reader->windows($this->companyId, '2026-01-05', '2026-01-10', 'America/New_York'),
+        ), 'starts_on 01-06 and ends_on 01-09 leave the day blocks of 01-07 and 01-09; the untimed nights have no window.');
+
+        $this->assertSame(
+            [['2026-01-06', 'Night', 2], ['2026-01-07', 'Day', 1], ['2026-01-08', 'Night', 2], ['2026-01-09', 'Day', 1]],
+            array_map(fn (array $day): array => [$day['date'], $day['label'], $day['span_days']], $reader->days($this->companyId, '2026-01-05', '2026-01-10')),
+        );
+    }
+
+    public function test_span_days_is_kept_only_from_one_to_four(): void
+    {
+        $this->runTimelessBlocksStub();
+
+        $this->deliver('rotation.created', $this->rotation(301, 'Spans', [
+            'blocks' => [
+                ['id' => 501, 'day_index' => 0, 'span_days' => 2],
+                ['id' => 502, 'day_index' => 1, 'span_days' => 4],
+                ['id' => 503, 'day_index' => 2, 'span_days' => 9],
+                ['id' => 504, 'day_index' => 2, 'span_days' => 0],
+            ],
+        ]));
+
+        $this->assertSame([2, 4, null, null], DB::table('sso_rotation_blocks')->orderBy('sso_rotation_block_id')->pluck('span_days')->map(fn (mixed $span): ?int => $span === null ? null : (int) $span)->all());
+
+        $this->deliver('rotation.updated', $this->rotation(301, 'Spans', [
+            'updated_at' => '2026-10-16T13:00:00+00:00',
+            'blocks' => [['id' => 501, 'day_index' => 0, 'span_days' => 3]],
+        ]))->assertJson(['result' => 'updated']);
+        $this->assertSame(3, (int) DB::table('sso_rotation_blocks')->value('span_days'));
+    }
+
+    public function test_before_the_stub_a_block_without_a_time_falls_back_instead_of_failing(): void
+    {
+        $this->deliver('rotation.created', $this->rotation(301, '24/48 Days', [
+            'blocks' => [['id' => 501, 'day_index' => 0, 'span_days' => 2]],
+        ]))->assertOk()->assertJson(['result' => 'created']);
+
+        $block = DB::table('sso_rotation_blocks')->first();
+        $this->assertSame(['00:00', 0], [$block->start_time, (int) $block->duration_minutes]);
+        $this->assertFalse(Schema::hasColumn('sso_rotation_blocks', 'span_days'));
+        $this->assertNull(app(MirroredRotations::class)->rotation($this->companyId, 301)['blocks'][0]['span_days']);
+    }
+
     public function test_the_registry_settings_link_and_publish_tag(): void
     {
         $registry = app(MasterDataRegistry::class);

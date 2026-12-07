@@ -16,7 +16,10 @@ use DateTimeZone;
  * run by both test suites.
  *
  * Rotation: `{cycle_days, anchor_date (Y-m-d, day 1 of the cycle), blocks:
- * [{day_index (0-based), start_time (HH:MM), duration_minutes, label?}]}`.
+ * [{day_index (0-based), start_time (HH:MM or null), duration_minutes (or
+ * null), span_days?, label?}]}`. A block with no start time is a day the
+ * pattern works with the times left to the app (UNI-2452): windows() skips
+ * it and onDays() lists it. Blocks with times expand exactly as before.
  * Assignment: `{start_day_index, starts_on?, ends_on?}`; start_day_index is
  * the cycle day the assignee is on at the anchor date, so one rotation runs
  * several platoons at different start days. Null means "the bare pattern":
@@ -43,7 +46,9 @@ final class RotationCalendar
      * including a block that started the day before and runs into $from.
      * Dates outside the assignment's starts_on..ends_on start no block.
      *
-     * @param  array{cycle_days: int, anchor_date: string, blocks: list<array{day_index: int, start_time: string, duration_minutes: int, label?: string|null}>}  $rotation
+     * Blocks without a start time have no window and are skipped.
+     *
+     * @param  array{cycle_days: int, anchor_date: string, blocks: list<array{day_index: int, start_time: string|null, duration_minutes: int|null, span_days?: int|null, label?: string|null}>}  $rotation
      * @param  array{start_day_index: int, starts_on?: string|null, ends_on?: string|null}|null  $assignment
      * @return list<array{date: string, day_index: int, label: string|null, starts_at: string, ends_at: string, scheduled_minutes: int, elapsed_minutes: int}>
      */
@@ -58,6 +63,10 @@ final class RotationCalendar
         $byDay = [];
         $longest = 0;
         foreach ($rotation['blocks'] as $block) {
+            if (! self::hasTime($block)) {
+                continue;
+            }
+
             $byDay[(int) $block['day_index']][] = $block;
             $longest = max($longest, (int) $block['duration_minutes']);
         }
@@ -102,6 +111,91 @@ final class RotationCalendar
         usort($windows, fn (array $a, array $b): int => [$a['starts_at'], $a['day_index']] <=> [$b['starts_at'], $b['day_index']]);
 
         return $windows;
+    }
+
+    /**
+     * The on-duty local dates of $from..$to (inclusive): one row per block
+     * a date starts, timed or not, with the calendar days that turn covers.
+     * A turn that started before $from and still covers it is included, as
+     * windows() includes a block running into the range. Pure date
+     * arithmetic with the same cycle day and assignment bounds as
+     * windows(), so no time zone: a daylight-saving night changes nothing.
+     *
+     * `span_days` is the block's own when given, else the days its length
+     * reaches (ceil(duration_minutes / 1440), at least 1), else 1.
+     *
+     * @param  array{cycle_days: int, anchor_date: string, blocks: list<array{day_index: int, start_time?: string|null, duration_minutes?: int|null, span_days?: int|null, label?: string|null}>}  $rotation
+     * @param  array{start_day_index: int, starts_on?: string|null, ends_on?: string|null}|null  $assignment
+     * @return list<array{date: string, day_index: int, label: string|null, span_days: int}>
+     */
+    public static function onDays(array $rotation, ?array $assignment, string $from, string $to): array
+    {
+        $cycle = max(1, (int) $rotation['cycle_days']);
+        $startDay = (int) ($assignment['start_day_index'] ?? 0);
+        $startsOn = $assignment['starts_on'] ?? null;
+        $endsOn = $assignment['ends_on'] ?? null;
+
+        $byDay = [];
+        $longest = 1;
+        foreach ($rotation['blocks'] as $block) {
+            $span = self::spanDays($block);
+            $byDay[(int) $block['day_index']][] = [$block, $span];
+            $longest = max($longest, $span);
+        }
+
+        $days = [];
+
+        for ($date = self::addDays($from, 1 - $longest); $date <= $to; $date = self::addDays($date, 1)) {
+            if (($startsOn !== null && $date < $startsOn) || ($endsOn !== null && $date > $endsOn)) {
+                continue;
+            }
+
+            $dayIndex = self::cycleDay($cycle, (string) $rotation['anchor_date'], $startDay, $date);
+
+            foreach ($byDay[$dayIndex] ?? [] as [$block, $span]) {
+                if (self::addDays($date, $span - 1) < $from) {
+                    continue;
+                }
+
+                $days[] = [
+                    'date' => $date,
+                    'day_index' => $dayIndex,
+                    'label' => isset($block['label']) && $block['label'] !== '' ? (string) $block['label'] : null,
+                    'span_days' => $span,
+                ];
+            }
+        }
+
+        return $days;
+    }
+
+    /**
+     * The calendar days one turn of $block covers: its `span_days`, else
+     * ceil(duration_minutes / 1440) with a minimum of 1, else 1.
+     *
+     * @param  array{span_days?: int|null, duration_minutes?: int|null}  $block
+     */
+    public static function spanDays(array $block): int
+    {
+        if (isset($block['span_days']) && (int) $block['span_days'] >= 1) {
+            return (int) $block['span_days'];
+        }
+
+        if (isset($block['duration_minutes'])) {
+            return max(1, (int) ceil((int) $block['duration_minutes'] / self::MINUTES_PER_DAY));
+        }
+
+        return 1;
+    }
+
+    /**
+     * Whether a block has a wall-clock start, so windows() can place it.
+     *
+     * @param  array{start_time?: string|null}  $block
+     */
+    public static function hasTime(array $block): bool
+    {
+        return isset($block['start_time']) && trim((string) $block['start_time']) !== '';
     }
 
     /**

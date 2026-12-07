@@ -148,6 +148,175 @@
                     ]
                 }
             ]
+        },
+        {
+            "name": "Days only (UNI-2452): blocks without a time have no window",
+            "timezone": "America/New_York",
+            "rotation": {"cycle_days": 3, "anchor_date": "2026-01-05", "blocks": [{"day_index": 0, "start_time": null, "duration_minutes": null, "span_days": null, "label": null}]},
+            "from": "2026-01-05",
+            "to": "2026-01-10",
+            "assignments": [
+                {
+                    "assignment": {"start_day_index": 0, "starts_on": null, "ends_on": null},
+                    "expected": []
+                }
+            ]
+        },
+        {
+            "name": "Mixed (UNI-2452): a timed day block and an untimed night; only the timed one has windows",
+            "timezone": "America/New_York",
+            "rotation": {"cycle_days": 2, "anchor_date": "2026-01-05", "blocks": [
+                {"day_index": 0, "start_time": "07:00", "duration_minutes": 720, "label": "Day"},
+                {"day_index": 1, "start_time": null, "duration_minutes": null, "span_days": 1, "label": "Night"}
+            ]},
+            "from": "2026-01-05",
+            "to": "2026-01-08",
+            "assignments": [
+                {
+                    "assignment": {"start_day_index": 0, "starts_on": null, "ends_on": null},
+                    "expected": [
+                        {"date": "2026-01-05", "day_index": 0, "label": "Day", "starts_at": "2026-01-05T07:00:00-05:00", "ends_at": "2026-01-05T19:00:00-05:00", "scheduled_minutes": 720, "elapsed_minutes": 720},
+                        {"date": "2026-01-07", "day_index": 0, "label": "Day", "starts_at": "2026-01-07T07:00:00-05:00", "ends_at": "2026-01-07T19:00:00-05:00", "scheduled_minutes": 720, "elapsed_minutes": 720}
+                    ]
+                }
+            ]
+        }
+    ],
+    "day_cases_about": "Golden cases for RotationCalendar::onDays (UNI-2452): the on-duty local dates of a rotation, timed blocks and blocks without a time alike, one row per block a date starts. Same cycle day and assignment bounds as windows(); no time zone. span_days is the block's own, else ceil(duration_minutes / 1440) with a minimum of 1, else 1. A turn that started before 'from' and still covers it is listed.",
+    "day_cases": [
+        {
+            "name": "Days only 24/48: two platoons on one rotation",
+            "rotation": {"cycle_days": 3, "anchor_date": "2026-01-05", "blocks": [{"day_index": 0, "start_time": null, "duration_minutes": null, "span_days": null, "label": null}]},
+            "from": "2026-01-05",
+            "to": "2026-01-10",
+            "assignments": [
+                {
+                    "assignment": {"start_day_index": 0, "starts_on": null, "ends_on": null},
+                    "expected": [
+                        {"date": "2026-01-05", "day_index": 0, "label": null, "span_days": 1},
+                        {"date": "2026-01-08", "day_index": 0, "label": null, "span_days": 1}
+                    ]
+                },
+                {
+                    "assignment": {"start_day_index": 1, "starts_on": null, "ends_on": null},
+                    "expected": [
+                        {"date": "2026-01-07", "day_index": 0, "label": null, "span_days": 1},
+                        {"date": "2026-01-10", "day_index": 0, "label": null, "span_days": 1}
+                    ]
+                }
+            ]
+        },
+        {
+            "name": "span_days: 1440 is 1, 2880 is 2, 720 is 1, a given 3 is 3 and reaches back into the range",
+            "rotation": {"cycle_days": 8, "anchor_date": "2026-01-05", "blocks": [
+                {"day_index": 0, "start_time": "07:00", "duration_minutes": 1440, "label": null},
+                {"day_index": 2, "start_time": "07:00", "duration_minutes": 2880, "label": null},
+                {"day_index": 5, "start_time": "07:00", "duration_minutes": 720, "label": "Day"},
+                {"day_index": 6, "start_time": null, "duration_minutes": null, "span_days": 3, "label": "Long"}
+            ]},
+            "from": "2026-01-05",
+            "to": "2026-01-12",
+            "assignments": [
+                {
+                    "assignment": {"start_day_index": 0, "starts_on": null, "ends_on": null},
+                    "expected": [
+                        {"date": "2026-01-03", "day_index": 6, "label": "Long", "span_days": 3},
+                        {"date": "2026-01-05", "day_index": 0, "label": null, "span_days": 1},
+                        {"date": "2026-01-07", "day_index": 2, "label": null, "span_days": 2},
+                        {"date": "2026-01-10", "day_index": 5, "label": "Day", "span_days": 1},
+                        {"date": "2026-01-11", "day_index": 6, "label": "Long", "span_days": 3}
+                    ]
+                }
+            ]
+        },
+        {
+            "name": "Mixed: a timed day block and an untimed night both count as days",
+            "rotation": {"cycle_days": 2, "anchor_date": "2026-01-05", "blocks": [
+                {"day_index": 0, "start_time": "07:00", "duration_minutes": 720, "label": "Day"},
+                {"day_index": 1, "start_time": null, "duration_minutes": null, "span_days": 1, "label": "Night"}
+            ]},
+            "from": "2026-01-05",
+            "to": "2026-01-08",
+            "assignments": [
+                {
+                    "assignment": {"start_day_index": 0, "starts_on": null, "ends_on": null},
+                    "expected": [
+                        {"date": "2026-01-05", "day_index": 0, "label": "Day", "span_days": 1},
+                        {"date": "2026-01-06", "day_index": 1, "label": "Night", "span_days": 1},
+                        {"date": "2026-01-07", "day_index": 0, "label": "Day", "span_days": 1},
+                        {"date": "2026-01-08", "day_index": 1, "label": "Night", "span_days": 1}
+                    ]
+                }
+            ]
+        },
+        {
+            "name": "starts_on and ends_on bound the days an assignee starts a turn",
+            "rotation": {"cycle_days": 2, "anchor_date": "2026-01-05", "blocks": [{"day_index": 0, "start_time": null, "duration_minutes": null, "label": null}]},
+            "from": "2026-01-05",
+            "to": "2026-01-14",
+            "assignments": [
+                {
+                    "assignment": {"start_day_index": 0, "starts_on": "2026-01-07", "ends_on": "2026-01-11"},
+                    "expected": [
+                        {"date": "2026-01-07", "day_index": 0, "label": null, "span_days": 1},
+                        {"date": "2026-01-09", "day_index": 0, "label": null, "span_days": 1},
+                        {"date": "2026-01-11", "day_index": 0, "label": null, "span_days": 1}
+                    ]
+                }
+            ]
+        },
+        {
+            "name": "Spring forward 2026-03-08 is an ordinary day",
+            "rotation": {"cycle_days": 1, "anchor_date": "2026-01-01", "blocks": [{"day_index": 0, "start_time": null, "duration_minutes": null, "label": null}]},
+            "from": "2026-03-07",
+            "to": "2026-03-09",
+            "assignments": [
+                {
+                    "assignment": {"start_day_index": 0, "starts_on": null, "ends_on": null},
+                    "expected": [
+                        {"date": "2026-03-07", "day_index": 0, "label": null, "span_days": 1},
+                        {"date": "2026-03-08", "day_index": 0, "label": null, "span_days": 1},
+                        {"date": "2026-03-09", "day_index": 0, "label": null, "span_days": 1}
+                    ]
+                }
+            ]
+        },
+        {
+            "name": "Fall back 2026-11-01: a 24-hour timed block is still one day per turn",
+            "rotation": {"cycle_days": 2, "anchor_date": "2026-10-31", "blocks": [{"day_index": 0, "start_time": "07:00", "duration_minutes": 1440, "label": null}]},
+            "from": "2026-10-31",
+            "to": "2026-11-03",
+            "assignments": [
+                {
+                    "assignment": {"start_day_index": 0, "starts_on": null, "ends_on": null},
+                    "expected": [
+                        {"date": "2026-10-31", "day_index": 0, "label": null, "span_days": 1},
+                        {"date": "2026-11-02", "day_index": 0, "label": null, "span_days": 1}
+                    ]
+                },
+                {
+                    "assignment": {"start_day_index": 1, "starts_on": null, "ends_on": null},
+                    "expected": [
+                        {"date": "2026-11-01", "day_index": 0, "label": null, "span_days": 1},
+                        {"date": "2026-11-03", "day_index": 0, "label": null, "span_days": 1}
+                    ]
+                }
+            ]
+        },
+        {
+            "name": "Dates before the anchor: the cycle runs backwards",
+            "rotation": {"cycle_days": 3, "anchor_date": "2026-01-10", "blocks": [{"day_index": 0, "start_time": null, "duration_minutes": null, "label": null}]},
+            "from": "2026-01-01",
+            "to": "2026-01-04",
+            "assignments": [
+                {
+                    "assignment": {"start_day_index": 0, "starts_on": null, "ends_on": null},
+                    "expected": [
+                        {"date": "2026-01-01", "day_index": 0, "label": null, "span_days": 1},
+                        {"date": "2026-01-04", "day_index": 0, "label": null, "span_days": 1}
+                    ]
+                }
+            ]
         }
     ]
 }

@@ -24,8 +24,8 @@ return [
 
     /*
     | Strict-Transport-Security. Null (the default) means "only when
-    | APP_ENV=production". Vapor apps that run live out of their `staging`
-    | environment (HR, Truck-Checks, Fleet-Management) set SECURITY_HSTS=true.
+    | APP_ENV=production". An environment that serves real users under any
+    | other APP_ENV sets SECURITY_HSTS=true.
     | One year, includeSubDomains, never `preload` (preload is a one-way
     | commitment made at the DNS-zone level, not per app).
     */

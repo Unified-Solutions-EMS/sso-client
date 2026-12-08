@@ -95,7 +95,7 @@ Nothing changes in an app until it adds the middleware, except forced HTTPS URLs
 `Strict-Transport-Security`, `Referrer-Policy` or `Permissions-Policy`. Laravel Cloud's edge adds
 `X-Content-Type-Options: nosniff` and `X-Frame-Options` (DENY on SSO, Fire, Crew-Scheduling, CheckSheets,
 account, CRM, Reporting, Transport-Portal, the website; SAMEORIGIN on CloudPCR and CAD; only nosniff on the wiki; nothing
-on Billing or Drug-Tracking). The Vapor apps (HR, Fleet-Management, Truck-Checks) send none of them. App code
+on Billing or Drug-Tracking). HR, Fleet-Management and Truck-Checks, then still on Vapor, sent none of them. App code
 sets headers only on single routes: Billing's `frame.self` previews (`frame-ancestors 'self'` + SAMEORIGIN),
 CloudPCR's PCR PDF (SAMEORIGIN), and file downloads in CRM, Reporting, Bridge and the website (nosniff, a
 locked-down CSP on Bridge's document view and CRM's email preview).
@@ -126,8 +126,11 @@ overwrites a header already on the response, so a route middleware that sets its
 - **Permissions.** Camera / microphone are used for chart photos, license and med scans, Billing's mail
   capture and dictation; geolocation by CAD, Fire hydrants, SSO dispatch and mobile web views. `payment` is
   left alone for Stripe (Billing, account).
-- **HSTS and the Vapor apps.** HR, Truck-Checks and Fleet-Management run live in their Vapor `staging`
-  environment, where `APP_ENV` is `staging`: set `SECURITY_HSTS=true` and `SECURITY_FORCE_HTTPS=true` there.
+- **HSTS on live environments.** The defaults key off `APP_ENV=production`. HR, Truck-Checks and
+  Fleet-Management used to run live in a Vapor `staging` environment and needed `SECURITY_HSTS=true` and
+  `SECURITY_FORCE_HTTPS=true`; they now run in Laravel Cloud `production` environments with
+  `APP_ENV=production` (checked 2026-12-08), so the defaults apply there too. Vapor was retired on 2026-12-07.
+  An environment that serves real users under any other `APP_ENV` sets both flags.
   `includeSubDomains` covers subdomains of the app's own host only (`*.cad2.unified-apps.com`), except on the
   website's apex `unified-solutions.io`, where it covers every subdomain: check that each one serves https
   before enabling it there, or set `SECURITY_HSTS_INCLUDE_SUBDOMAINS=false` for that app.
@@ -142,7 +145,7 @@ overwrites a header already on the response, so a route middleware that sets its
   page URL, referrer or script sample. Enforcing a CSP is a later, per-app step after tuning from the events.
 - **Rollout order** (lowest risk first; deploy one, look at the app in a browser, then the next): CRM (staff
   only) → Reporting → Crew-Scheduling → Fire → CheckSheets → account → Transport-Portal → Drug-Tracking → SSO → CAD →
-  Billing → CloudPCR → HR, Fleet-Management, Truck-Checks (Vapor: also the two env flags above) → wiki (needs
+  Billing → CloudPCR → HR, Fleet-Management, Truck-Checks → wiki (needs
   `SECURITY_FRAME_ANCESTORS` first) → Public_Website last (apex HSTS). Turn on `SECURITY_CSP_REPORT_ONLY` per
   app after its headers have settled.
 
@@ -175,8 +178,8 @@ their own non-credentialed settings; none of those needs the change.
 **Session cookies** are per-app env; recommended in production: `SESSION_SECURE_COOKIE=true`,
 `SESSION_HTTP_ONLY=true` (Laravel's default), `SESSION_SAME_SITE=lax` (not `strict`: the SSO callback is a
 cross-site top-level navigation and must see the session), `SESSION_ENCRYPT=true` (turning it on makes
-existing unencrypted sessions unreadable, so everyone signs in once more; do it out of hours). Vapor apps also
-keep `SESSION_DRIVER=database` and a distinct `SESSION_COOKIE` (DEV_GUIDELINES §12).
+existing unencrypted sessions unreadable, so everyone signs in once more; do it out of hours). Every app also
+keeps `SESSION_DRIVER=database` and a distinct `SESSION_COOKIE` (DEV_GUIDELINES §12).
 
 ## Rotating CORE_APP_API_KEY (UNI-1777)
 
@@ -211,7 +214,7 @@ refused until both sides hold the same current key, so switch SSO and CRM back t
 sends it:
 
 1. **Accept the new key everywhere.** On every app set `CORE_APP_API_KEY_PREVIOUS` = NEW and leave
-   `CORE_APP_API_KEY` = OLD; redeploy (Laravel Cloud and Vapor both need a deploy for an env change to
+   `CORE_APP_API_KEY` = OLD; redeploy (Laravel Cloud needs a deploy for an env change to
    land). Every app still sends OLD, every app now accepts both. Expect no `previous_key_used` events yet.
 2. **Switch every app to send the new key.** On every app set `CORE_APP_API_KEY` = NEW and
    `CORE_APP_API_KEY_PREVIOUS` = OLD; redeploy. Apps switched so far send NEW (accepted everywhere since

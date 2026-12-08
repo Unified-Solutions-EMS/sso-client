@@ -15,8 +15,8 @@ Nothing here reaches an app until it is pushed and the app updates.
 2. Push the branch/merge to `main`.
 3. In each consuming app: `composer update unified/sso-client --prefer-dist`.
 4. Verify the app's `composer.lock` entry for `unified/sso-client` references the **GitHub dist**,
-   not a local path repo. A path-repo lock entry deploys as a broken/missing package on Vapor and
-   Laravel Cloud.
+   not a local path repo. A path-repo lock entry deploys as a broken/missing package on Laravel
+   Cloud.
 
 **Lock-fix recipe** when a lock file is stuck on a path repo or an old commit: temporarily remove the
 path repository from the app's `composer.json` → `composer update unified/sso-client --prefer-dist` →

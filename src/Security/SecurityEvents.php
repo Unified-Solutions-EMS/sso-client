@@ -8,6 +8,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
+use Throwable;
 use Unified\SsoClient\Metrics\Contracts\MetricContextResolver;
 use Unified\SsoClient\Security\Jobs\SendSecurityEventToUnified;
 
@@ -21,7 +22,9 @@ use Unified\SsoClient\Security\Jobs\SendSecurityEventToUnified;
  *
  * Each call enqueues a SendSecurityEventToUnified job that POSTs to SSO's
  * /api/internal/security-events/ingest endpoint, authenticated with the
- * shared CORE_APP_API_KEY. Recording is best-effort: if the package is
+ * shared CORE_APP_API_KEY. Repeats of the same non-critical event are
+ * grouped by SecurityEventCoalescer: the first in a window is sent at
+ * once, the rest arrive as one summary report with a count. Recording is best-effort: if the package is
  * not configured the call logs a warning and no-ops, and it never raises
  * into the calling request.
  *
@@ -39,6 +42,7 @@ class SecurityEvents
 
     public function __construct(
         protected MetricContextResolver $resolver,
+        protected SecurityEventCoalescer $coalescer,
     ) {}
 
     /**
@@ -126,6 +130,26 @@ class SecurityEvents
             'occurred_at' => Carbon::now()->toIso8601String(),
         ];
 
+        try {
+            $admission = $this->coalescer->admit($payload);
+        } catch (Throwable) {
+            $admission = ['send' => true, 'due' => []];
+        }
+
+        foreach ($admission['due'] as $summary) {
+            $this->dispatchSend($summary);
+        }
+
+        if ($admission['send']) {
+            $this->dispatchSend($payload);
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    protected function dispatchSend(array $payload): void
+    {
         $job = new SendSecurityEventToUnified($payload);
 
         $connection = config('security.queue_connection');
@@ -138,7 +162,14 @@ class SecurityEvents
             $job->onQueue($queue);
         }
 
-        dispatch($job);
+        try {
+            dispatch($job);
+        } catch (Throwable $e) {
+            Log::warning('Security event not queued', [
+                'event' => $payload['event'] ?? null,
+                'message' => $e->getMessage(),
+            ]);
+        }
     }
 
     /**

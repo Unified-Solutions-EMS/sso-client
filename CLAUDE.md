@@ -43,7 +43,8 @@ the area your task touches before you change it (table below).
   `CORE_APP_API_KEY_PREVIOUS` during a rotation). No per-feature tokens. Detail:
   `docs/agents/sessions-and-security.md`.
 - **Fail silent where the contract says so.** Metrics, security events, Sentry tagging and similar recording never
-  break the calling request. Detail: `docs/agents/telemetry-and-email.md`.
+  break the calling request. Security events group identical repeats into one counted report (criticals never;
+  any cache or queue doubt sends them one by one). Detail: `docs/agents/telemetry-and-email.md`.
 - **The Assistant never deletes**, its wording is binding (no "chat", "bot", "AI", "support"; no em
   dashes), and tool `args` are never logged. Detail: `docs/agents/assistant-proxy-and-tools.md`.
 - **Master data mirrors never hard-delete rows an app keeps its own data on** (`ChildRowPolicy`).

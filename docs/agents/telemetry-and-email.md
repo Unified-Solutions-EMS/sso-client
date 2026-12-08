@@ -31,6 +31,25 @@ Read when your task touches: `src/Metrics/**`, `src/Sentry/**`, `TagSentryContex
   Best-effort like Metrics: unconfigured apps log-and-noop, the send job swallows all failures (on a
   sync queue it runs inside the calling request, so it must never raise), and recording defaults to
   OFF under unit tests — pipeline tests opt back in with `config(['security.enabled' => true])`.
+- **Grouping repeated security events (2026-12-08)** — `Security\SecurityEventCoalescer`. One cause must not
+  become thousands of reports (a signing mismatch sent 13,722 `webhook.signature_failed` from the public
+  website). Time is cut into fixed windows (`security.coalesce.window_seconds`, `SECURITY_EVENTS_COALESCE_WINDOW`,
+  default 300). The first occurrence of an event in a window is sent at once, as before; further identical
+  ones only bump a counter in the shared cache (`Cache::add` + `increment`); after the window one summary
+  report goes with `count` (the repeats, not counting the first), `first_occurred_at`, `last_occurred_at`
+  (`occurred_at` = last). **"The same event"** = app, event name, severity, route, source IP,
+  `sso_company_id`, `sso_user_id` and every context key except the per-occurrence keys listed in
+  `SUMMARISED_CONTEXT` (today only `webhook.signature_failed` → `sso_event`, sent as a counted
+  `sso_event_counts` map capped at 10 values plus `(other)`). User agent is not compared. So distinct
+  user/IP pairs and distinct emails on failed logins stay separate. **Never grouped:** severity `critical`,
+  `honeytoken.api_key_used`, `auth.canary_login_attempt`, and anything in `security.coalesce.never`.
+  **Sending the summary without a scheduler:** the first counted repeat queues `Jobs\FlushSecurityEventSummary`
+  delayed to the window end + 5 s; the next occurrence of the same event in a later window also sends any
+  pending summary. Both claim the window with `Cache::add` (sent once); a job that runs early does nothing.
+  **Fails open:** a cache error, a cache that is not shared (`array`, `file`: only `database`, `redis`,
+  `memcached`, `dynamodb` group), a `sync`/`null` queue (cannot delay the job) or
+  `SECURITY_EVENTS_COALESCE=false` means every event is sent on its own as before. Needs SSO with the
+  `count` columns (SSO #452); SSO's velocity rules sum `count`. Tests: `tests/Feature/Security/SecurityEventGroupingTest.php`.
 - **Sentry context (2026-12-01)** — `Sentry\SentryContext` (scoped binding) tags every Sentry event so an error says
   who it hit. Ids only, never email, name or IP. Inert unless `sentry/sentry` is installed (`class_exists(SentrySdk)`;
   the package only has it in `require-dev` for its tests), and best-effort like Metrics: every failure is swallowed.

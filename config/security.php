@@ -88,6 +88,28 @@ return [
 
     'verify_ssl' => env('SECURITY_EVENTS_VERIFY_SSL', env('METRICS_VERIFY_SSL', true)),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Grouping repeated events
+    |--------------------------------------------------------------------------
+    |
+    | Repeats of the same event (same name, severity, route, source address,
+    | agency, user and cause) inside one window are sent as one summary
+    | report with a count instead of one report each. The first in a window
+    | is still sent at once. Critical events and the `never` list are always
+    | sent one by one. Grouping needs a shared cache (database, redis,
+    | memcached, dynamodb; `store` picks one, null = the default store) and a
+    | queue that can delay a job; otherwise every event is sent on its own.
+    |
+    */
+
+    'coalesce' => [
+        'enabled' => env('SECURITY_EVENTS_COALESCE', true),
+        'window_seconds' => (int) env('SECURITY_EVENTS_COALESCE_WINDOW', 300),
+        'store' => env('SECURITY_EVENTS_COALESCE_STORE'),
+        'never' => [],
+    ],
+
     'queue_connection' => env('SECURITY_QUEUE_CONNECTION', env('METRICS_QUEUE_CONNECTION')),
     'queue' => env('SECURITY_QUEUE', env('METRICS_QUEUE')),
 

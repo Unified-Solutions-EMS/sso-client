@@ -23,8 +23,8 @@ use Illuminate\Support\Facades\Log;
  * the backing store resolves itself — SETNX on Redis, a conditional PutItem on
  * DynamoDB, an insert against a unique key on the database store. Exactly one
  * caller gets `true`, whichever app instance it happens to be running on, which
- * is what makes this safe on Laravel Cloud and Vapor where several instances
- * serve the same session.
+ * is what makes this safe on Laravel Cloud, where several instances serve
+ * the same session.
  *
  * Everything here fails OPEN. A cache outage must not be able to lock the whole
  * platform out of logging in, so a store that throws degrades to the old

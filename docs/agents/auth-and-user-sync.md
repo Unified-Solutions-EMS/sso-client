@@ -35,7 +35,7 @@ Read when your task touches: `src/SsoClient.php`, `src/Support/SsoSingleFlight*`
   same authorization code. SSO's own oauth tables showed it — a successful access token issued one to
   three seconds before every logged failure (UNI-438, reopened). `SsoSingleFlight::claimOAuthState()`
   settles it with `Cache::add()`, one conditional write the store resolves atomically, so it holds
-  across the several instances Laravel Cloud and Vapor run. The loser stands down: it redirects to
+  across the several instances Laravel Cloud runs. The loser stands down: it redirects to
   login, does **not** `report()` (a duplicate callback is ordinary browser behaviour, not a fault),
   and does **not** count toward the loop breaker — otherwise a browser that duplicates its callback
   three times would be shown the sign-in-failed page for a login that actually worked.

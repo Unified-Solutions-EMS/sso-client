@@ -299,4 +299,4 @@ Read when your task touches: `src/MasterData/**`, `SSO_MASTER_DATA_*`, `CatalogM
     number, so set the export override in SSO first if the state must keep seeing the old one),
     `unresolved_*`, `partial` and `refused` in SSO Settings > Vehicles; `SSO_MASTER_DATA_VEHICLES=true`;
     `sso:resync-master-data vehicles`; make the app's vehicle editor read-only. Read side:
-    `VehicleCatalog::usableForCompany()`. Fleet is on Vapor (staging is live): James deploys it.
+    `VehicleCatalog::usableForCompany()`. Fleet ships through its alpha / beta / stable release channels like the other apps.

@@ -388,12 +388,12 @@ class SsoServiceProvider extends ServiceProvider
     }
 
     /**
-     * Generated URLs use https in production (UNI-1778). Both Laravel Cloud
-     * and Vapor terminate TLS in front of the app; request-time URLs already
-     * come out https there, but anything built without a trusted forwarded
-     * scheme (a misconfigured proxy list, a queued mail) would not. Null
-     * means APP_ENV=production; Vapor apps live on `staging` set
-     * SECURITY_FORCE_HTTPS=true.
+     * Generated URLs use https in production (UNI-1778). Laravel Cloud
+     * terminates TLS in front of the app; request-time URLs already come out
+     * https there, but anything built without a trusted forwarded scheme (a
+     * misconfigured proxy list, a queued mail) would not. Null means
+     * APP_ENV=production; an environment serving real users under another
+     * APP_ENV sets SECURITY_FORCE_HTTPS=true.
      */
     protected function forceHttpsUrls(): void
     {

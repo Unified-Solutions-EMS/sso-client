@@ -127,6 +127,90 @@ class CompanyActivatedWebhookTest extends MasterDataTestCase
         $this->assertSame('Renamed', DB::table('companies')->where('id', $id)->value('name'));
     }
 
+    public function test_a_company_with_an_is_live_column_becomes_live(): void
+    {
+        $this->addIsLiveColumn();
+
+        $id = $this->company(50);
+
+        $this->postWebhook('company.activated', ['company' => ['id' => 50]])
+            ->assertOk()
+            ->assertExactJson(['status' => 'ok', 'action' => 'company.activated']);
+
+        $this->assertTrue((bool) DB::table('companies')->where('id', $id)->value('is_live'));
+    }
+
+    public function test_status_and_is_live_are_set_in_one_save(): void
+    {
+        Schema::table('companies', function (Blueprint $table): void {
+            $table->string('status')->default('trial');
+        });
+        $this->addIsLiveColumn();
+
+        $id = $this->company(51);
+
+        $updates = $this->countCompanyUpdates(fn () => $this->postWebhook('company.activated', ['company' => ['id' => 51]])->assertOk());
+
+        $row = DB::table('companies')->where('id', $id)->first();
+        $this->assertSame('active', $row->status);
+        $this->assertTrue((bool) $row->is_live);
+        $this->assertSame(1, $updates);
+    }
+
+    public function test_an_already_live_company_is_not_written(): void
+    {
+        Schema::table('companies', function (Blueprint $table): void {
+            $table->string('status')->default('trial');
+        });
+        $this->addIsLiveColumn();
+
+        $id = $this->company(52);
+        DB::table('companies')->where('id', $id)->update(['status' => 'active', 'is_live' => true]);
+
+        $updates = $this->countCompanyUpdates(fn () => $this->postWebhook('company.activated', ['company' => ['id' => 52]])
+            ->assertOk()
+            ->assertExactJson(['status' => 'ok', 'action' => 'company.activated']));
+
+        $this->assertSame(0, $updates);
+    }
+
+    public function test_is_live_is_set_when_status_is_already_active(): void
+    {
+        Schema::table('companies', function (Blueprint $table): void {
+            $table->string('status')->default('active');
+        });
+        $this->addIsLiveColumn();
+
+        $id = $this->company(53);
+
+        $this->postWebhook('company.activated', ['company' => ['id' => 53]])->assertOk();
+
+        $this->assertTrue((bool) DB::table('companies')->where('id', $id)->value('is_live'));
+    }
+
+    public function test_redelivery_keeps_the_company_live(): void
+    {
+        $this->addIsLiveColumn();
+
+        $id = $this->company(54);
+
+        $this->postWebhook('company.activated', ['company' => ['id' => 54]])->assertOk();
+        $this->postWebhook('company.activated', ['company' => ['id' => 54]])->assertOk();
+
+        $this->assertTrue((bool) DB::table('companies')->where('id', $id)->value('is_live'));
+    }
+
+    public function test_an_unknown_company_with_an_is_live_column_is_acknowledged(): void
+    {
+        $this->addIsLiveColumn();
+
+        $this->postWebhook('company.activated', ['company' => ['id' => 998]])
+            ->assertOk()
+            ->assertExactJson(['status' => 'ok', 'action' => 'company.activated']);
+
+        $this->assertSame(0, DB::table('companies')->count());
+    }
+
     public function test_trial_seed_creates_a_company_on_a_table_without_is_live(): void
     {
         $this->assertFalse(Schema::hasColumn('companies', 'is_live'));
@@ -134,5 +218,27 @@ class CompanyActivatedWebhookTest extends MasterDataTestCase
         $this->postWebhook('trial.seed_data', ['company' => ['id' => 45, 'name' => 'Trial agency']])->assertOk();
 
         $this->assertSame(1, DB::table('companies')->where('sso_company_id', '45')->count());
+    }
+
+    private function addIsLiveColumn(): void
+    {
+        Schema::table('companies', function (Blueprint $table): void {
+            $table->boolean('is_live')->default(false);
+        });
+    }
+
+    private function countCompanyUpdates(callable $callback): int
+    {
+        $updates = 0;
+
+        DB::listen(function ($query) use (&$updates): void {
+            if (preg_match('/^update\s+"?companies"?/i', $query->sql) === 1) {
+                $updates++;
+            }
+        });
+
+        $callback();
+
+        return $updates;
     }
 }

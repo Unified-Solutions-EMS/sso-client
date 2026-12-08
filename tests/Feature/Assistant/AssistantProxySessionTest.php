@@ -2,8 +2,12 @@
 
 namespace Unified\SsoClient\Tests\Feature\Assistant;
 
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Session\Store;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Schema;
+use Unified\SsoClient\Assistant\Http\SkipsOneSessionWrite;
 
 /**
  * The proxy only reads the session, so it must not undo what another request
@@ -103,5 +107,45 @@ class AssistantProxySessionTest extends AssistantTestCase
         $this->actingAs($user)->withSession(['selected_company_id' => $company->id])->getJson('/assistant/bootstrap')->assertOk();
 
         $this->assertSame($company->id, $this->live()->get('selected_company_id'));
+    }
+
+    public function test_the_session_saves_as_usual_again_after_a_proxy_request(): void
+    {
+        $id = $this->signedInWithSavedSession();
+        Http::fake(['https://sso.test/api/internal/assistant/*' => Http::response(['enabled' => true], 200)]);
+
+        $this->bootstrap($id);
+
+        $this->assertNotInstanceOf(SkipsOneSessionWrite::class, $this->live()->getHandler());
+
+        $this->live()->start();
+        $this->live()->put('kept', 'yes');
+        $this->live()->save();
+        $this->assertSame('yes', $this->otherRequest($id)->get('kept'));
+    }
+
+    public function test_on_the_database_driver_the_proxy_still_keeps_the_session_alive(): void
+    {
+        Schema::create('sessions', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->foreignId('user_id')->nullable();
+            $table->string('ip_address', 45)->nullable();
+            $table->text('user_agent')->nullable();
+            $table->longText('payload');
+            $table->integer('last_activity');
+        });
+        config(['session.driver' => 'database']);
+        $this->app['session']->forgetDrivers();
+
+        $id = $this->signedInWithSavedSession();
+        DB::table('sessions')->where('id', $id)->update(['last_activity' => time() - 3600]);
+        $payload = DB::table('sessions')->where('id', $id)->value('payload');
+        Http::fake(['https://sso.test/api/internal/assistant/*' => Http::response(['enabled' => true], 200)]);
+
+        $this->bootstrap($id);
+
+        $row = DB::table('sessions')->where('id', $id)->first();
+        $this->assertSame($payload, $row->payload);
+        $this->assertGreaterThan(time() - 60, $row->last_activity);
     }
 }

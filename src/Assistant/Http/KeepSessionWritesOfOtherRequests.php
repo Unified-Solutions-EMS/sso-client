@@ -4,6 +4,9 @@ namespace Unified\SsoClient\Assistant\Http;
 
 use Closure;
 use Illuminate\Http\Request;
+use Illuminate\Session\DatabaseSessionHandler;
+use Illuminate\Session\Store;
+use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -15,9 +18,13 @@ use Symfony\Component\HttpFoundation\Response;
  * request that landed between an action and the page it redirects to used
  * the message up the same way.
  *
- * So when the proxy request changed nothing itself, the session is read
- * again just before Laravel saves it, and a message waiting for its page is
- * kept waiting. The save still happens, so sign-in lifetime is unchanged.
+ * So a proxy request that changed nothing in the session does not write it
+ * at all. Reading the session again before the save is not enough: the two
+ * requests finish within milliseconds of each other and the other one's
+ * write still lands in between (Check Sheets alpha, 2026-12-08). On the
+ * database driver the session's last activity is still moved forward, so
+ * the drawer keeps a session alive exactly as it did before.
+ *
  * Runs inside StartSession (it is appended to the proxy routes' middleware).
  */
 class KeepSessionWritesOfOtherRequests
@@ -34,18 +41,26 @@ class KeepSessionWritesOfOtherRequests
 
         $response = $next($request);
 
-        if ($session->getId() !== $id || $session->all() !== $before) {
+        if (! $session instanceof Store || $session->getId() !== $id || $session->all() !== $before) {
             return $response;
         }
 
-        // Nothing saved under this id (a new, expired or ended session): there is no newer copy to keep.
-        if ($session->getHandler()->read($id) === '') {
+        $handler = $session->getHandler();
+
+        // Nothing saved under this id (a new, expired or ended session): let Laravel create it as usual.
+        if ($handler->read($id) === '') {
             return $response;
         }
 
-        $session->flush();
-        $session->start();
-        $session->reflash();
+        $session->setHandler(new SkipsOneSessionWrite($session, $handler));
+        app()->terminating(fn () => $session->setHandler($handler));
+
+        if ($handler instanceof DatabaseSessionHandler) {
+            DB::connection(config('session.connection'))
+                ->table((string) config('session.table', 'sessions'))
+                ->where('id', $id)
+                ->update(['last_activity' => time()]);
+        }
 
         return $response;
     }

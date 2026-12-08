@@ -158,6 +158,13 @@ Read when your task touches: Talk to our team, escalate, support, `SUPPORT-CONTR
      lands (forever, from an app whose component sends none), a later poll badges again only for a new staff
      reply (`badgeFor`). Tests: `widget-badge-unseen.test.ts`, `widget-badge-unseen-poll.test.ts`,
      `widget-badge-unseen-open.test.ts`.
+     **Since 2026-12-08 SSO also sends `unseen`** (every unread message from our team across the person's
+     conversations, with an excerpt) and, when it does, the launcher badge is that count and the callout
+     over the launcher shows the newest one; the single "1" badge above is what an SSO without `unseen`
+     still gets. A resolve from the CRM now writes a system row "Our team marked this resolved." (or
+     "{name} from our team marked this resolved." when the CRM sends `staff.name`) in SSO, with
+     `kind: resolved`; the widget drops its own local copy of that line when SSO's row arrives, and the read
+     receipt counts the row. Detail: `assistant-drawer.md`, "What our team wrote, over the launcher".
      **One problem per conversation (2026-11-29, UNI-2086; SSO, CRM and
      Unified-Mobile change together under UNI-2086/2088/2089).** People kept one conversation for many
      unrelated problems because nothing in the drawer showed that separate conversations exist, so our team

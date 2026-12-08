@@ -11,7 +11,13 @@ Read when your task touches: `src/Assistant/**`, `AssistantToolProvider`, `Assis
   2. **The same-origin proxy** `/assistant/{bootstrap, messages, escalate, updates, seen, uploads, uploads/{id}, actions/{id}/undo,
      review/{plan}/{approve|remove|choose|set-aside}, intro/dismiss, feedback, feedback/{id}/follow-up, DELETE conversation}` under `sso.assistant.middleware`
      (`['web','auth']`, with `auth` swapped for `AuthenticateAssistant`, which lets website visitors through
-     in visitor mode), registered only when `assistant.enabled && assistant.proxy`. It forwards to
+     in visitor mode), registered only when `assistant.enabled && assistant.proxy`. The package appends
+     `KeepSessionWritesOfOtherRequests` to those routes: the proxy only reads the session, but Laravel
+     saves the whole session as it was when the request began, so a proxy request that overlapped a
+     page action (or landed between an action and the page it redirects to) wiped that action's flash
+     message and any other session write (Check Sheets alpha, 2026-12-08). The middleware reads the
+     session again before the save and keeps a waiting flash message; the save still happens, so
+     sign-in lifetime is unchanged. Do not take it off, and do not write to the session in a proxy action. It forwards to
      `SSO_BASE_URL/api/internal/assistant/{conversation, turn, escalate, updates, seen, uploads, uploads/{id}, actions/…, review/…, intro/dismiss, feedback, feedback/{id}/follow-up}` with
      `Http::withToken(config('app.core_api_key'))` and stamps `sso_user_id` (auth user's `sso_id`),
      `sso_company_id` (`session('selected_company_id')` → `companies.sso_company_id`), `app_slug`

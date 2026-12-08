@@ -5,6 +5,7 @@ use Unified\SsoClient\Assistant\Http\AssistantProxyController;
 use Unified\SsoClient\Assistant\Http\AssistantToolsController;
 use Unified\SsoClient\Assistant\Http\AssistantWidgetController;
 use Unified\SsoClient\Assistant\Http\AuthenticateAssistant;
+use Unified\SsoClient\Assistant\Http\KeepSessionWritesOfOtherRequests;
 use Unified\SsoClient\Middleware\ValidateCoreApiKey;
 
 // Tool catalog + execute: SSO calls these with CORE_APP_API_KEY while the
@@ -38,7 +39,7 @@ if (config('sso.assistant.enabled', true)) {
             (array) config('sso.assistant.middleware', ['web', 'auth']),
         );
 
-        Route::middleware($middleware)
+        Route::middleware([...$middleware, KeepSessionWritesOfOtherRequests::class])
             ->prefix($base)
             ->group(function (): void {
                 Route::get('bootstrap', [AssistantProxyController::class, 'bootstrap'])->name('sso.assistant.bootstrap');

@@ -273,14 +273,24 @@ class SsoWebhookController extends Controller
             return ['status' => 'ok', 'action' => 'company.activated'];
         }
 
-        // Most apps keep no status of their own on the company; SSO's is the
-        // one that counts, so there is nothing to store and nothing to fail.
-        if (! $this->companyTableHas($company, 'status')) {
+        $hasStatus = $this->companyTableHas($company, 'status');
+        $hasIsLive = $this->companyTableHas($company, 'is_live');
+
+        // An app with neither column keeps no live state of its own; SSO's is
+        // the one that counts, so there is nothing to store and nothing to fail.
+        if (! $hasStatus && ! $hasIsLive) {
             return ['status' => 'ok', 'action' => 'company.activated', 'skipped' => true, 'reason' => 'no_status_column'];
         }
 
-        if ($company->getAttribute('status') !== 'active') {
-            $company->forceFill(['status' => 'active'])->save();
+        // Raw values, so an app that casts status to an enum still compares
+        // against the stored string.
+        $updates = array_filter([
+            'status' => $hasStatus && $company->getRawOriginal('status') !== 'active' ? 'active' : null,
+            'is_live' => $hasIsLive && ! $company->getRawOriginal('is_live') ? true : null,
+        ], fn (mixed $value): bool => $value !== null);
+
+        if ($updates !== []) {
+            $company->forceFill($updates)->save();
         }
 
         return ['status' => 'ok', 'action' => 'company.activated'];

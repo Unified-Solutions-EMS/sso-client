@@ -24,14 +24,24 @@ Read when your task touches: `src/Http/SsoWebhookController.php`, any webhook ev
   session read is bounced through SSO logout. Other users' sessions are untouched, an unknown device or
   user is still a 200, and storage errors are logged, never thrown. Apps need no code. The device-lock
   middleware and handshake on `feature/device-authorization` are separate and not on main.
-  **`company.activated` stores a status only where the app keeps one (UNI-2600).** SSO sends it to every
-  app when a trial becomes a customer. The handler sets `companies.status = 'active'` only when that
-  column exists; most apps have none, and for them it answers 200
+  **`company.activated` marks the agency live wherever the app keeps that state (UNI-2600, UNI-2607).**
+  SSO sends it to every app when a trial becomes a customer. The handler sets `companies.status =
+  'active'` when that column exists and `companies.is_live = true` when that one does, in one save when
+  both exist, and writes nothing when they already say so (compared on the raw values, so an enum cast on
+  `status` does not force a write). An app with neither column answers 200
   `{"status":"ok","action":"company.activated","skipped":true,"reason":"no_status_column"}` and changes
   nothing (it used to force-fill the missing column and answer 500 on every activation). An unknown
-  company is still a plain 200. Nothing else in the package listens to this event: trial purge
-  verification asks SSO (`purge_pending`), not the local row. Apps that track activation another way
-  (Billing and CloudPCR flip `is_live` in their own `AppWebhookController`) keep doing so. The optional
+  company is still a plain 200. Before UNI-2607 only Billing, CloudPCR and LMS set `is_live` on
+  activation, so a converted agency stayed "not live" in every other app; a 2026-12-08 check of every
+  app found that `is_live` drives nothing an agency sees there (staff user-count widgets, staff toggles,
+  guards that stop demo-data commands touching a live company), so it is set unconditionally, with no
+  per-app setting. Agencies converted before that release, and companies first created by the sign-in
+  sync, still read `is_live = false` until backfilled; keep judging trials from SSO (§19), never from
+  `is_live`. Nothing sets `is_live` back to false except the apps' own `company.deleted` handlers.
+  Nothing else in the package listens to this event: trial purge verification asks SSO
+  (`purge_pending`), not the local row. Billing, CloudPCR and LMS override `handleCompanyActivated()`
+  in their own `AppWebhookController` (trial clean-up, the seeded agency identifier, the conversion
+  date), so this handler does not run for them. The optional
   company columns the controller writes (`status`, `timezone`, `is_live` on a company created by
   `trial.seed_data`) are checked through `companyTableHas()`, cached per process;
   `release_channel` goes through `ReleaseChannel::tableHasColumn()`. Tests that change the companies

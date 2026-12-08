@@ -38,8 +38,8 @@ the area your task touches before you change it (table below).
   Load-bearing columns: `companies.sso_company_id`, `companies.core_tenant_id`, `users.sso_id`,
   `users.staff_roles`, `company_user_roles`. Every other column a webhook writes is optional: check it
   first (`SsoWebhookController::companyTableHas()`), because a write to a missing column fails the
-  delivery with a 500 in every app without it (`company.activated` and `companies.status`, UNI-2600).
-  Detail: `docs/agents/release-discipline-and-checkouts.md`, `docs/agents/webhooks.md`.
+  delivery with a 500 in every app without it (`company.activated` and `companies.status`, UNI-2600;
+  the same event sets `companies.is_live` where that column exists, UNI-2607). Detail: `docs/agents/release-discipline-and-checkouts.md`, `docs/agents/webhooks.md`.
 - **Webhook events are additive.** A new event is safe; renaming one or changing its shape is not. An
   unknown event acks 200, never 500. Detail: `docs/agents/webhooks.md`.
 - **Internal routes authenticate through `ValidateCoreApiKey`** (`CORE_APP_API_KEY`, plus

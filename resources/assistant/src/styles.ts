@@ -128,6 +128,12 @@ p + p { margin-top: 0.5em; }
 .callout .dismiss { flex: none; width: 28px; height: 28px; margin: -4px -6px 0 0; }
 .callout-body { margin-top: 6px; font-size: 13px; line-height: 1.45; color: rgb(var(--ua-text-secondary)); }
 .callout-actions { margin-top: 12px; display: flex; }
+/* What our team wrote: who it is from with the drawer's own tag, the excerpt, and how many more */
+.team-callout .callout-title { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.team-callout .from-name { min-width: 0; overflow-wrap: anywhere; }
+.team-callout.automated .tag { background: rgb(var(--ua-auto-tag-bg)); color: rgb(var(--ua-auto-tag-text)); }
+.team-callout .callout-body { color: rgb(var(--ua-text)); overflow-wrap: anywhere; }
+.callout-more { margin-top: 4px; font-size: 12px; color: rgb(var(--ua-text-secondary)); }
 @media (max-width: 639px) {
   .callout { right: 16px; left: 16px; width: auto; bottom: calc(16px + 40px + 14px + var(--ua-lift, 0px)); }
 }

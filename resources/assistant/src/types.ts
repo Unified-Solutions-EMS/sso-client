@@ -104,6 +104,29 @@ export interface UpdatesResponse {
     /** Carries a fresh realtime token; absent from an older SSO. */
     support?: Support | null;
     rating?: Rating | null;
+    /** What our team wrote in any of the person's conversations that they have not seen (absent from an older SSO). */
+    unseen?: Unseen | null;
+}
+
+/**
+ * One thing our team wrote that the person has not had on screen, in any of
+ * their conversations: a teammate's `reply`, an automated `update`
+ * (Halligan), or the line saying our team `solved` it. `from` is the name
+ * the drawer shows; `excerpt` is short plain text.
+ */
+export interface UnseenItem {
+    conversation_id: number;
+    message_id: number;
+    kind: 'reply' | 'update' | 'solved' | string;
+    from: string;
+    excerpt: string;
+    at: string | null;
+}
+
+/** SSO's list of unseen items, newest first. Absent from an older SSO: no callout, no extra polling. */
+export interface Unseen {
+    count: number;
+    items: UnseenItem[];
 }
 
 export interface Action {
@@ -347,6 +370,8 @@ export interface BootstrapResponse {
     /** The end-of-conversation rating. Absent from an older SSO: never asked. */
     rating?: Rating | null;
     reach?: Reach | null;
+    /** What our team wrote that the person has not seen, in any conversation (absent from an older SSO). */
+    unseen?: Unseen | null;
 }
 
 /** The 1 to 5 rating given at the end of a conversation (RATING-CALLBACK-CONTRACT.md). */

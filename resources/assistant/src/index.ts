@@ -8,8 +8,9 @@ import { RatingCard } from './rating';
 import { SeenTracker } from './seen';
 import { MessageSound } from './sound';
 import { styles } from './styles';
+import { UNSEEN_DELAY_MS, UNSEEN_POLL_MAX_MS, UNSEEN_POLL_MS, badgeText, elsewhereLabel, renderUnseenCallout, unseenItems } from './unseen';
 import { UPLOAD_COPY, stillReading, waitUntilRead } from './upload';
-import type { Action, BootstrapResponse, CallbackResponse, Confirm, Conversation, ConversationSummary, Handoff, Intro, Message, MessageAttachment, MessageLink, Offer, PlanChange, Rating, Reach, ReviewPlan, ReviewResponse, Suggestion, Support, Tour, TourStep, TurnResponse, WidgetSettings } from './types';
+import type { Action, BootstrapResponse, CallbackResponse, Confirm, Conversation, ConversationSummary, Handoff, Intro, Message, MessageAttachment, MessageLink, Offer, PlanChange, Rating, Reach, ReviewPlan, ReviewResponse, Suggestion, Support, Tour, TourStep, TurnResponse, Unseen, UnseenItem, WidgetSettings } from './types';
 
 /** Where the handoff points when no team is behind the Assistant. */
 const SUPPORT_EMAIL = 'support@unified-solutions.io';
@@ -511,6 +512,9 @@ class AssistantWidget {
 
     private callout: HTMLElement | null = null;
 
+    /** Which callout is over the launcher: the first-run one, or what our team wrote. */
+    private calloutKind: 'intro' | 'team' | null = null;
+
     /** Set while the first-run intro is unseen: badge on, callout pending or showing. */
     private introPending = false;
 
@@ -599,6 +603,37 @@ class AssistantWidget {
     /** The person has opened the thread on this page since it was loaded: SSO's `unseen_from_team` no longer badges (new replies still do). */
     private threadOpened = false;
 
+    /** The older badge rule wants the launcher marked (a reply came in while closed); cleared when the drawer opens. */
+    private replyBadge = false;
+
+    /**
+     * What our team wrote that the person has not seen, in any conversation,
+     * from SSO (bootstrap, the updates poll, the read receipt). Null: an
+     * older SSO that sends no list, so the older badge rules stand.
+     */
+    private unseen: UnseenItem[] | null = null;
+
+    /**
+     * Items that were on screen in the open drawer during this page view.
+     * SSO clears them through the read receipt; for impersonating staff it
+     * never does (the person has not seen them), so this keeps them from
+     * coming straight back while staff look at the same page.
+     */
+    private readHere = new Set<number>();
+
+    /** The X on the callout: hides items up to this message id for this page view; a newer one shows again. */
+    private unseenHiddenUpTo = 0;
+
+    /** The callout for our team's messages waits UNSEEN_DELAY_MS after the page loads, like the first-run one. */
+    private unseenReady = false;
+
+    /** The closed drawer's light ask for our team's messages (every minute while the page is showing). */
+    private watchTimer: number | null = null;
+
+    private watchDelay = UNSEEN_POLL_MS;
+
+    private lastWatchAt = 0;
+
     constructor(settings: SettingsWithContext) {
         this.api = new AssistantApi(settings);
         this.setupApp = settings.setup_app ?? null;
@@ -667,13 +702,21 @@ class AssistantWidget {
             this.offerIntro(bootstrap.intro);
         }
 
+        window.setTimeout(() => {
+            this.unseenReady = true;
+            this.renderCorner();
+        }, UNSEEN_DELAY_MS);
+
         if (wasOpen) {
             this.setOpen(true, false);
         }
 
+        this.scheduleWatch(UNSEEN_POLL_MS);
+
         document.addEventListener('visibilitychange', () => {
             this.reschedulePoll();
             this.seen.check();
+            this.watchVisibility();
         });
     }
 
@@ -714,15 +757,21 @@ class AssistantWidget {
             this.introTimer = null;
         }
 
-        this.badge.hidden = true;
-        this.hideCallout();
+        this.replyBadge = false;
+
+        if (this.calloutKind === 'intro') {
+            this.hideCallout();
+        }
 
         if (!this.introPending) {
+            this.renderBadge();
+
             return;
         }
 
         this.introPending = false;
         this.intro = null;
+        this.renderBadge();
 
         try {
             sessionStorage.setItem(this.storageKey(INTRO_HIDDEN_NAME), '1');
@@ -748,20 +797,17 @@ class AssistantWidget {
 
         this.intro = intro;
         this.introPending = true;
-        this.badge.textContent = String(intro.badge ?? 1);
-        this.badge.hidden = false;
+        this.renderBadge();
 
         this.introTimer = window.setTimeout(() => {
             this.introTimer = null;
-
-            if (this.introPending && !this.open) {
-                this.showCallout(intro);
-            }
+            this.renderCorner();
         }, INTRO_DELAY_MS);
     }
 
     private showCallout(intro: Intro): void {
         this.hideCallout();
+        this.calloutKind = 'intro';
 
         this.callout = h(
             'div',
@@ -783,6 +829,7 @@ class AssistantWidget {
     private hideCallout(): void {
         this.callout?.remove();
         this.callout = null;
+        this.calloutKind = null;
     }
 
     /* Walkthrough */
@@ -1132,8 +1179,6 @@ class AssistantWidget {
 
         if (open) {
             this.hideCallout();
-        } else if (this.introPending && this.intro && this.introTimer === null) {
-            this.showCallout(this.intro);
         }
 
         this.drawer.classList.toggle('open', open);
@@ -1149,10 +1194,13 @@ class AssistantWidget {
 
         if (open) {
             this.threadOpened = true;
+            this.replyBadge = false;
         }
 
-        if (open && !this.introPending) {
-            this.badge.hidden = true;
+        this.renderBadge();
+
+        if (!open) {
+            this.renderCorner();
         }
 
         this.reschedulePoll();
@@ -1257,6 +1305,7 @@ class AssistantWidget {
         }
 
         this.renderConversationState();
+        this.applyUnseen(bootstrap.unseen);
     }
 
     /** The open conversation is closed: our team resolved it, so a new message starts a new one. */
@@ -1343,6 +1392,14 @@ class AssistantWidget {
             this.reopenedBar.append(button);
         }
 
+        const elsewhere = this.visibleUnseen().find((item) => String(item.conversation_id) !== id);
+
+        if (elsewhere) {
+            const button = h('button', { class: 'context-line unseen-elsewhere', type: 'button' }, svg(icons.send, 14), h('span', { class: 'context-text' }, elsewhereLabel(elsewhere)));
+            button.addEventListener('click', () => void this.viewUnseen(elsewhere));
+            this.reopenedBar.append(button);
+        }
+
         this.reopenedBar.hidden = this.reopenedBar.childNodes.length === 0;
     }
 
@@ -1355,9 +1412,9 @@ class AssistantWidget {
 
     /** The launcher badge for a reply waiting in another conversation (the open one has its own rule). */
     private badgeOtherConversations(): void {
-        if (!this.open && this.otherUnseen()) {
-            this.badge.textContent = '1';
-            this.badge.hidden = false;
+        if (!this.open && this.otherUnseen() && this.unseen === null) {
+            this.replyBadge = true;
+            this.renderBadge();
         }
     }
 
@@ -1633,7 +1690,14 @@ class AssistantWidget {
 
     private renderTurn(message: Message): HTMLElement {
         if (message.role === 'system') {
-            return h('div', { class: 'system-line', role: 'status', 'data-id': String(message.id) }, message.content);
+            const line = h('div', { class: 'system-line', role: 'status', 'data-id': String(message.id) }, message.content);
+
+            // "Marked this resolved" is what our team wrote too: once it is on screen it counts as read.
+            if (message.kind === 'resolved') {
+                this.seen.watch(line);
+            }
+
+            return line;
         }
 
         if (message.role === 'staff') {
@@ -2550,19 +2614,25 @@ class AssistantWidget {
         }
     }
 
-    private async pollTeam(): Promise<void> {
+    private async pollTeam(): Promise<boolean> {
         this.pollTimer = null;
         const conversationId = this.conversation?.id ?? null;
 
         if (conversationId === null) {
-            return;
+            return false;
         }
+
+        let ok = false;
 
         try {
             const updates = await this.api.updates(conversationId, this.lastSeenId());
+            ok = true;
+            this.lastWatchAt = Date.now();
 
             if (String(this.conversation?.id ?? '') !== String(conversationId)) {
-                return;
+                this.applyUnseen(updates.unseen);
+
+                return true;
             }
 
             for (const message of updates.messages ?? []) {
@@ -2571,6 +2641,10 @@ class AssistantWidget {
                 if (known) {
                     this.confirmLive(known, message);
                 } else {
+                    if (message.role === 'system' && message.kind === 'resolved') {
+                        this.dropLocalResolvedLine();
+                    }
+
                     this.push(message);
                     this.badgeFor(message);
                     this.chimeFor(message);
@@ -2595,6 +2669,8 @@ class AssistantWidget {
             if (before && this.support && (before.status !== this.support.status || before.closed !== this.support.closed)) {
                 this.supportChanged();
             }
+
+            this.applyUnseen(updates.unseen);
         } catch {
             /* asked again on the next round */
         }
@@ -2602,6 +2678,8 @@ class AssistantWidget {
         if (this.pollTimer === null) {
             this.syncPolling();
         }
+
+        return ok;
     }
 
     /** The newest message id the widget has from SSO (its own sends carry local ids; lines heard live wait for a poll). */
@@ -2664,17 +2742,30 @@ class AssistantWidget {
     private sendSeen(messageId: number): Promise<unknown> {
         const conversationId = this.conversation?.id ?? null;
 
-        if (conversationId === null || !this.api.canSendSeen()) {
+        if (conversationId === null) {
             return Promise.resolve();
         }
 
-        return this.api.seen(conversationId, messageId);
+        this.markReadHere(conversationId, messageId);
+
+        if (!this.api.canSendSeen()) {
+            return Promise.resolve();
+        }
+
+        return this.api.seen(conversationId, messageId).then((answer) => {
+            this.applyUnseen((answer as { unseen?: Unseen | null } | null)?.unseen);
+
+            return answer;
+        });
     }
 
     private badgeFor(message: Message): void {
-        if (!this.open && (message.role === 'staff' || message.role === 'participant')) {
-            this.badge.textContent = '1';
-            this.badge.hidden = false;
+        // With SSO's unseen list, our team's own messages badge through it (and clear everywhere once read).
+        const counted = this.unseen !== null && message.role === 'staff';
+
+        if (!this.open && !counted && (message.role === 'staff' || message.role === 'participant')) {
+            this.replyBadge = true;
+            this.renderBadge();
         }
     }
 
@@ -2687,12 +2778,213 @@ class AssistantWidget {
      * poll badges again only for a new reply (badgeFor).
      */
     private badgeUnseenFromTeam(): void {
-        if (this.open || this.threadOpened || this.support?.unseen_from_team !== true) {
+        if (this.open || this.threadOpened || this.support?.unseen_from_team !== true || this.unseen !== null) {
             return;
         }
 
-        this.badge.textContent = '1';
-        this.badge.hidden = false;
+        this.replyBadge = true;
+        this.renderBadge();
+    }
+
+    /* What our team wrote, shown over the launcher until it is read */
+
+    /**
+     * The launcher badge: the number of unseen messages from our team when
+     * SSO sends the list, else the first-run badge, else the older "a reply
+     * came in" mark. Hidden while the drawer is open.
+     */
+    private renderBadge(): void {
+        const unseen = this.visibleUnseen().length;
+
+        if (unseen > 0 && !this.open) {
+            this.badge.textContent = badgeText(unseen);
+            this.badge.hidden = false;
+        } else if (this.introPending && this.intro) {
+            this.badge.textContent = String(this.intro.badge ?? 1);
+            this.badge.hidden = false;
+        } else if (this.replyBadge && !this.open) {
+            this.badge.textContent = '1';
+            this.badge.hidden = false;
+        } else {
+            this.badge.hidden = true;
+        }
+    }
+
+    /**
+     * SSO's latest list. An answer without one (an older SSO, or an answer
+     * that does not carry it) changes nothing.
+     */
+    private applyUnseen(unseen: Unseen | null | undefined): void {
+        const items = unseenItems(unseen);
+
+        if (items === null) {
+            return;
+        }
+
+        this.unseen = items;
+        this.renderBadge();
+        this.renderCorner();
+        this.renderContextBar();
+    }
+
+    /** Unseen items not already on screen in this page view. */
+    private visibleUnseen(): UnseenItem[] {
+        return (this.unseen ?? []).filter((item) => !this.readHere.has(Number(item.message_id)));
+    }
+
+    /** The thread was on screen up to this message: its items are read here, whatever SSO records. */
+    private markReadHere(conversationId: number | string, messageId: number): void {
+        let changed = false;
+
+        for (const item of this.unseen ?? []) {
+            if (String(item.conversation_id) === String(conversationId) && Number(item.message_id) <= messageId && !this.readHere.has(Number(item.message_id))) {
+                this.readHere.add(Number(item.message_id));
+                changed = true;
+            }
+        }
+
+        if (changed) {
+            this.renderBadge();
+            this.renderContextBar();
+        }
+    }
+
+    /**
+     * Which callout sits over the launcher while the drawer is closed: what
+     * our team wrote comes first, the first-run callout only when there is
+     * nothing from our team to show. Both wait for their short delay.
+     */
+    private renderCorner(): void {
+        if (this.open || !this.booted) {
+            return;
+        }
+
+        const unseen = this.visibleUnseen();
+
+        if (unseen.length > 0) {
+            const newer = unseen.some((item) => Number(item.message_id) > this.unseenHiddenUpTo);
+
+            if (this.unseenReady && newer) {
+                this.showTeamCallout(unseen);
+            } else if (this.calloutKind !== null) {
+                this.hideCallout();
+            }
+
+            return;
+        }
+
+        if (this.calloutKind === 'team') {
+            this.hideCallout();
+        }
+
+        if (this.introPending && this.intro && this.introTimer === null && this.calloutKind === null) {
+            this.showCallout(this.intro);
+        }
+    }
+
+    private showTeamCallout(items: UnseenItem[]): void {
+        const newest = items[0];
+
+        // The same message and the same count: leave it, so a screen reader does not hear it again every minute.
+        if (this.calloutKind === 'team' && this.callout?.dataset.messageId === String(newest.message_id) && this.callout.dataset.count === String(items.length)) {
+            return;
+        }
+
+        const wasShowing = this.calloutKind === 'team';
+        this.hideCallout();
+        this.callout = renderUnseenCallout(items, {
+            view: (item) => void this.viewUnseen(item),
+            dismiss: () => this.dismissUnseen(),
+        });
+        this.calloutKind = 'team';
+        this.root.append(this.callout);
+
+        if (wasShowing) {
+            this.callout.classList.add('in');
+        } else {
+            window.requestAnimationFrame(() => this.callout?.classList.add('in'));
+        }
+    }
+
+    /** The X: gone for this page view; it comes back on the next page until the person reads it, or now for a newer one. */
+    private dismissUnseen(): void {
+        for (const item of this.visibleUnseen()) {
+            this.unseenHiddenUpTo = Math.max(this.unseenHiddenUpTo, Number(item.message_id));
+        }
+
+        this.hideCallout();
+        this.renderCorner();
+        this.launcher.focus();
+    }
+
+    /** "View reply": opens the drawer on that conversation; reading it there is what clears it. */
+    private async viewUnseen(item: UnseenItem): Promise<void> {
+        this.setOpen(true);
+
+        if (String(this.conversation?.id ?? '') !== String(item.conversation_id)) {
+            await this.openConversation({ id: item.conversation_id, title: null });
+        }
+
+        this.scrollToEnd();
+    }
+
+    /** The "Our team marked this resolved." line heard live gives way to SSO's own copy of it. */
+    private dropLocalResolvedLine(): void {
+        const local = this.messages.filter((message) => message.live === true && message.role === 'system' && typeof message.id === 'string' && message.content === COPY.resolved);
+
+        for (const message of local) {
+            this.messages = this.messages.filter((other) => other !== message);
+            Array.from(this.list.querySelectorAll<HTMLElement>('[data-id]'))
+                .find((el) => el.dataset.id === String(message.id))
+                ?.remove();
+        }
+    }
+
+    /**
+     * While the drawer is closed (and the conversation is not with our team,
+     * which has its own faster poll) the widget asks the updates route once a
+     * minute, only while the page is showing, so a reply or a resolve
+     * written meanwhile reaches the callout in whatever app is open. Waits
+     * longer after failures. Never started for an SSO that sends no list.
+     */
+    private scheduleWatch(delay: number): void {
+        if (this.watchTimer !== null) {
+            window.clearTimeout(this.watchTimer);
+        }
+
+        this.watchTimer = window.setTimeout(() => void this.watchTick(), delay);
+    }
+
+    private async watchTick(): Promise<void> {
+        this.watchTimer = null;
+
+        if (this.unseen === null) {
+            return;
+        }
+
+        if (document.visibilityState === 'hidden') {
+            return;
+        }
+
+        // Our team's own poll is running and carries the same list.
+        if (this.pollTimer !== null || Date.now() - this.lastWatchAt < UNSEEN_POLL_MS / 2) {
+            this.scheduleWatch(UNSEEN_POLL_MS);
+
+            return;
+        }
+
+        const ok = await this.pollTeam();
+        this.watchDelay = ok ? UNSEEN_POLL_MS : Math.min(this.watchDelay * 2, UNSEEN_POLL_MAX_MS);
+        this.scheduleWatch(this.watchDelay);
+    }
+
+    /** Hidden pages ask nothing; coming back asks at once when a minute has passed. */
+    private watchVisibility(): void {
+        if (this.unseen === null || document.visibilityState === 'hidden' || this.watchTimer !== null) {
+            return;
+        }
+
+        this.scheduleWatch(Math.max(0, UNSEEN_POLL_MS - (Date.now() - this.lastWatchAt)));
     }
 
     /* Our team's replies, live */

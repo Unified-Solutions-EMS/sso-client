@@ -113,6 +113,33 @@ Read when your task touches: `resources/assistant/**`, `dist/assistant.js`, `<x-
      re-shows it). `window.UnifiedAssistant.dismissIntro()` is the session-hide helper. The proxy route
      `POST /assistant/intro/dismiss` and the component's `intro_dismiss` setting still exist (nothing in
      the widget sends it). Verified headless at 1280 and 390 against a mocked proxy.
+     **What our team wrote, over the launcher (2026-12-08, James: "when we resolve an issue we need to show
+     a notification on the user's assistant ... with an excerpt until they open the assistant and see it.
+     Same with all replies from our team"):** bootstrap, `GET /assistant/updates` and `POST /assistant/seen`
+     answers may carry `unseen: {count, items: [{conversation_id, message_id, kind: reply|solved|update,
+     from, excerpt, at}]}`, newest first. SSO builds it (`AssistantUnseen` in SSO): every message from our
+     team (a teammate, Halligan's automated update, or the "Our team marked this resolved." line SSO writes
+     when the CRM resolves a thread) in the person's own conversations past each conversation's read
+     receipt, last 14 days, never the Assistant's own replies, notes, attachment names or anything in the
+     CRM staff Assistant. The excerpt is SSO's: plain text, about 140 characters, cut on a word, links
+     reduced to their text, redacted like the CRM copy. In `src/unseen.ts` (`renderUnseenCallout`,
+     `UNSEEN_COPY`): the launcher badge shows the count at once ("9+" past nine) and, 1.5 s later, the
+     same `.callout` slot shows `.team-callout`: sender name + tag ("Unified", or "AI agent" for an
+     update), the excerpt, "and N more" when there are others, and one button, **View reply** for a reply
+     or **View** for a resolved line or update. It has `role="region"` + `aria-live="polite"`, an X
+     ("Dismiss") that hides it for this page view only (nothing stored; the badge stays; something newer
+     brings it back), and while anything from our team is unseen the first-run callout waits (its badge
+     too). View opens the drawer on that conversation (a bootstrap with `?conversation=` when it is not
+     the current one); the existing read receipt (`SeenTracker` + `POST /assistant/seen`, now also
+     watching resolved lines) is what clears it, so it clears in every tab and app on their next poll.
+     Opening the drawer on another conversation does not clear it: the context bar then shows
+     `.context-line.unseen-elsewhere` ("New reply from {from}" / "{from} marked a conversation resolved")
+     which opens it. Under impersonation SSO marks nothing seen, so the widget only hides what was opened
+     in this page view (`readHere`). **Poll:** while the page is visible the widget asks
+     `/assistant/updates` every 60 s (skipped when the live team poll already ran in the last 30 s, paused
+     while hidden, doubling to 10 min on errors). An SSO that sends no `unseen` gets no poll and the older
+     badges ("1" for the intro, the team-reply badge) exactly as before. Tests:
+     `widget-unseen-callout.test.ts`, `widget-unseen-older-sso.test.ts`, `widget-unseen-impersonating.test.ts`.
      **Walkthrough (2026-10-30):** with `intro.show`, bootstrap may also carry `tour: {steps: [{text,
      suggestions: [{label, prompt}]}], closing} | null` (SSO curates 3 steps, 2 pills each, per app). Only
      the callout button starts it (never the launcher, never on its own; `tour: null` means the button just

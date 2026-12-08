@@ -29,6 +29,14 @@ class SsoWebhookController extends Controller
     use VerifiesSsoWebhookSignature;
 
     /**
+     * Optional company columns, looked up once per process: the schema does
+     * not change between deliveries, and a deploy restarts the workers.
+     *
+     * @var array<string, bool>
+     */
+    private static array $companyColumns = [];
+
+    /**
      * Handle incoming webhook from the SSO server.
      *
      * Verifies the HMAC signature, then dispatches to the appropriate handler
@@ -225,7 +233,7 @@ class SsoWebhookController extends Controller
             // SSO owns the company timezone; mirror it locally for apps that
             // have adopted the column. Others simply ignore the field.
             if (isset($companyData['timezone'])
-                && Schema::hasColumn($company->getTable(), 'timezone')
+                && $this->companyTableHas($company, 'timezone')
                 && ($company->timezone ?? null) !== $companyData['timezone']
             ) {
                 $updates['timezone'] = $companyData['timezone'];
@@ -236,7 +244,7 @@ class SsoWebhookController extends Controller
             $releaseChannel = ReleaseChannel::agencyValue($companyData['release_channel'] ?? $request->input('release_channel'));
 
             if ($releaseChannel !== null
-                && Schema::hasColumn($company->getTable(), ReleaseChannel::COLUMN)
+                && ReleaseChannel::tableHasColumn($company->getTable())
                 && $company->getAttribute(ReleaseChannel::COLUMN) !== $releaseChannel
             ) {
                 $updates[ReleaseChannel::COLUMN] = $releaseChannel;
@@ -261,7 +269,17 @@ class SsoWebhookController extends Controller
 
         $company = $this->findCompanyBySsoId($ssoCompanyId, $legacyTenantId);
 
-        if ($company) {
+        if (! $company) {
+            return ['status' => 'ok', 'action' => 'company.activated'];
+        }
+
+        // Most apps keep no status of their own on the company; SSO's is the
+        // one that counts, so there is nothing to store and nothing to fail.
+        if (! $this->companyTableHas($company, 'status')) {
+            return ['status' => 'ok', 'action' => 'company.activated', 'skipped' => true, 'reason' => 'no_status_column'];
+        }
+
+        if ($company->getAttribute('status') !== 'active') {
             $company->forceFill(['status' => 'active'])->save();
         }
 
@@ -890,9 +908,13 @@ class SsoWebhookController extends Controller
         $company->forceFill([
             'name' => $companyData['name'] ?? 'Trial Company',
             'sso_company_id' => (string) $ssoCompanyId,
-            'is_live' => false,
             'owner_id' => $adminUser?->id ?? 1,
         ]);
+
+        if ($this->companyTableHas($company, 'is_live')) {
+            $company->forceFill(['is_live' => false]);
+        }
+
         $company->save();
 
         return $company;
@@ -1347,6 +1369,18 @@ class SsoWebhookController extends Controller
     protected function getUserModelClass(): string
     {
         return 'App\\Models\\User';
+    }
+
+    protected function companyTableHas(object $company, string $column): bool
+    {
+        $table = $company->getTable();
+
+        return self::$companyColumns["{$table}.{$column}"] ??= Schema::hasColumn($table, $column);
+    }
+
+    public static function flushSchemaCache(): void
+    {
+        self::$companyColumns = [];
     }
 
     protected function getCompanyModelClass(): string

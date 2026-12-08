@@ -24,6 +24,18 @@ Read when your task touches: `src/Http/SsoWebhookController.php`, any webhook ev
   session read is bounced through SSO logout. Other users' sessions are untouched, an unknown device or
   user is still a 200, and storage errors are logged, never thrown. Apps need no code. The device-lock
   middleware and handshake on `feature/device-authorization` are separate and not on main.
+  **`company.activated` stores a status only where the app keeps one (UNI-2600).** SSO sends it to every
+  app when a trial becomes a customer. The handler sets `companies.status = 'active'` only when that
+  column exists; most apps have none, and for them it answers 200
+  `{"status":"ok","action":"company.activated","skipped":true,"reason":"no_status_column"}` and changes
+  nothing (it used to force-fill the missing column and answer 500 on every activation). An unknown
+  company is still a plain 200. Nothing else in the package listens to this event: trial purge
+  verification asks SSO (`purge_pending`), not the local row. Apps that track activation another way
+  (Billing and CloudPCR flip `is_live` in their own `AppWebhookController`) keep doing so. The optional
+  company columns the controller writes (`status`, `timezone`, `is_live` on a company created by
+  `trial.seed_data`) are checked through `companyTableHas()`, cached per process;
+  `release_channel` goes through `ReleaseChannel::tableHasColumn()`. Tests that change the companies
+  table call `SsoWebhookController::flushSchemaCache()`.
   **`company.modules_updated` is acknowledged silently on purpose.** It falls through to the unknown-event
   200 ack in every app: enabled modules reach the local company through the login sync
   (`SsoUserSynchronizer`) and `company.updated`, so there is nothing to act on, and SSO needs the 200 to

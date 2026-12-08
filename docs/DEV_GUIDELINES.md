@@ -25,7 +25,7 @@ SSO is the source of truth for users + companies. Every other app is a consumer.
 - **User auth across apps:** OAuth2 Authorization Code via Passport in SSO. Apps use the `unified/sso-client` Composer package; verify its version is pinned in every app's `composer.json`.
 - **Server-to-server:** Shared symmetric keys, not OAuth.
     - `CORE_APP_API_KEY` — same value in every app. Used to authenticate internal cross-app HTTP calls (e.g. SSO → CloudPCR's `/api/internal/*`).
-    - `SSO_WEBHOOK_SECRET` — same value in every app. HMAC-signs every webhook SSO dispatches.
+    - `SSO_WEBHOOK_SECRET` — one value per app, NOT shared across apps. It must equal that app's `applications.webhook_secret` row in SSO (generated per application; `/admin` application secret actions or `php artisan applications:mint-credentials {slug}` print it). SSO HMAC-signs every webhook (and its signed calls to the app) with the receiving app's own secret, and the app verifies with `config('sso.webhook_secret')`. Apps never sign webhooks to each other with it.
 - **New internal endpoint checklist:**
     1. Route under `/api/internal/*` (or `/api/integrations/*` for long-standing integrations).
     2. Middleware that validates `X-API-KEY` / `Authorization: Bearer` against `CORE_APP_API_KEY`.
@@ -43,7 +43,7 @@ Every app exposes one shared endpoint that lets SSO ask "what's the state of com
     3. Confirm `config('app.core_api_key')` is wired to `CORE_APP_API_KEY` env.
 - **Response shape:** `app_slug`, `is_active`, `last_activity_at` (ISO 8601), `active_user_count` (30-day), `app_version`, `health` (`ok` / `degraded` / `down` / `unknown` + `open_incidents`), `depends_on` (array of app slugs), `extension` (app-specific blob). Use the `AgencyStatusResponse::active(...)` and `::notProvisioned(...)` factories — don't hand-construct.
 - **`is_active=false` is a normal answer**, not an error. If the company has no presence in this app, return `AgencyStatusResponse::notProvisioned(...)` with HTTP 200.
-- **`depends_on` matters.** Truck-Checks depends on Crew-Scheduling and Fleet-Management; CloudPCR depends on HR and Billing; etc. Declare it so the SSO MCP can auto-pull related apps' status when the Assistant asks about one. Don't lie about dependencies — under-declared means the Assistant gives partial answers, over-declared means wasted fanout.
+- **`depends_on` matters.** Truck-Checks depends on Crew-Scheduling and Fleet-Management; CloudPCR depends on Billing; etc. Declare it so the SSO MCP can auto-pull related apps' status when the Assistant asks about one. Don't lie about dependencies — under-declared means the Assistant gives partial answers, over-declared means wasted fanout.
 - **HIPAA:** the `extension` blob may contain PHI/PII (patient counts, run summaries, etc. are fine; patient identifiers, run sheet text, attachments are not). Apps return raw data; the SSO MCP server is the redaction boundary before anything reaches the Assistant's model or an external coding agent. **Don't redact at the app level** — that loses information SSO might legitimately need.
 - **Tenancy:** see §4a — looking up the local company by `sso_company_id` is the canonical "authoritative source" case. `withoutGlobalScopes()` is allowed as long as the very next clause filters by `company_id`.
 - **Vapor:** the endpoint is a sync MySQL read with no `pdo_sqlsrv` requirement, so it works fine on every app regardless of host.
@@ -113,7 +113,7 @@ One assistant for the whole platform, mounted in every app through `unified/sso-
 ## 3. Webhooks
 
 - SSO is the only app that dispatches webhooks. Downstream apps implement handlers.
-- Every webhook is HMAC-signed with `SSO_WEBHOOK_SECRET`. Downstream apps MUST verify the signature.
+- Every webhook is HMAC-signed with the receiving app's own secret (its `applications.webhook_secret` row in SSO, set as that app's `SSO_WEBHOOK_SECRET`; see §2). Downstream apps MUST verify the signature.
 - In CloudPCR-style apps, add new event handlers to `AppWebhookHandler::handle()` via the existing `match` expression. Keep each handler method small; move import logic into a service.
 - When you add a new event name, add it to `MIGRATION_TOOLS.md` under "Webhook events".
 

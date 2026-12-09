@@ -278,6 +278,11 @@ function isAutomated(message: Message): boolean {
     return message.role === 'staff' && message.kind === 'automated';
 }
 
+/** The Assistant's own answer posted after the turn ended, once it was ready (UNI-2714). */
+function isDelivered(message: Message): boolean {
+    return message.role === 'assistant' && message.kind === 'delivered';
+}
+
 /**
  * Takes a newer answer state onto a message the widget already shows. An
  * answer is final, so one that is already recorded never goes back to
@@ -1754,6 +1759,11 @@ class AssistantWidget {
             turn.append(h('div', { class: 'time' }, time));
         }
 
+        // An answer that arrived later is announced over the launcher until it has been on screen.
+        if (isDelivered(message)) {
+            this.seen.watch(turn);
+        }
+
         return turn;
     }
 
@@ -2567,17 +2577,21 @@ class AssistantWidget {
     /* Our team's replies */
 
     /**
-     * Polls while a teammate has the conversation: every 5 s while the drawer
+     * Polls while a teammate has the conversation, or while SSO says an
+     * answer the Assistant was still working on is on its way
+     * (`support.awaiting_answer`): every 5 s while the drawer
      * is open and the page is showing, every 20 s otherwise. Stops once the
      * conversation is resolved or back with the Assistant, and starts over
      * with every thread change (applyBootstrap).
      */
     private syncPolling(now = false): void {
         const waiting = this.booted && this.support?.enabled === true && this.support.status === 'needs_teammate' && this.conversation !== null;
+        // An answer the Assistant is still working on lands in the thread by itself (UNI-2714): look for it as often as for a teammate's reply.
+        const answerComing = this.booted && this.support?.awaiting_answer === true && this.conversation !== null;
 
         this.syncRealtime(waiting);
 
-        if (!waiting) {
+        if (!waiting && !answerComing) {
             this.stopPolling();
 
             return;
@@ -2760,10 +2774,10 @@ class AssistantWidget {
     }
 
     private badgeFor(message: Message): void {
-        // With SSO's unseen list, our team's own messages badge through it (and clear everywhere once read).
-        const counted = this.unseen !== null && message.role === 'staff';
+        // With SSO's unseen list, our team's own messages and the Assistant's delivered answers badge through it (and clear everywhere once read).
+        const counted = this.unseen !== null && (message.role === 'staff' || isDelivered(message));
 
-        if (!this.open && !counted && (message.role === 'staff' || message.role === 'participant')) {
+        if (!this.open && !counted && (message.role === 'staff' || message.role === 'participant' || isDelivered(message))) {
             this.replyBadge = true;
             this.renderBadge();
         }
@@ -3050,6 +3064,13 @@ class AssistantWidget {
     /** Only a reply from our team or a message from someone else in the conversation the widget did not have yet; never history, the person's own lines, the Assistant or status lines. */
     private chimeFor(message: Message): void {
         if (message.role === 'staff' || message.role === 'participant') {
+            this.sound.play();
+
+            return;
+        }
+
+        // The Assistant's answer that arrived later (UNI-2714): only when the person is not already looking at the thread.
+        if (isDelivered(message) && (!this.open || document.visibilityState === 'hidden' || !document.hasFocus())) {
             this.sound.play();
         }
     }

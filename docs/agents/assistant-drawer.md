@@ -140,6 +140,18 @@ Read when your task touches: `resources/assistant/**`, `dist/assistant.js`, `<x-
      while hidden, doubling to 10 min on errors). An SSO that sends no `unseen` gets no poll and the older
      badges ("1" for the intro, the team-reply badge) exactly as before. Tests:
      `widget-unseen-callout.test.ts`, `widget-unseen-older-sso.test.ts`, `widget-unseen-impersonating.test.ts`.
+     **An answer that arrives by itself (UNI-2714, 2026-12-08, staff-only CRM Assistant; Steve Wilson: "just
+     provide the answer when ready. And put a little sticker on the chat. Maybe make a little noise."):** SSO's
+     `support` block may carry `awaiting_answer: true` while an answer the Assistant was still working on is on
+     its way into this conversation (SSO's `AssistantDeliveries`). `syncPolling` then polls `/assistant/updates`
+     like it does while a teammate has the thread (5 s open and showing, 20 s otherwise) until a poll says
+     `awaiting_answer: false`; no socket. The answer comes as `role: assistant, kind: delivered` (`isDelivered`):
+     it renders as an ordinary Assistant bubble, is watched by `SeenTracker` so the read receipt clears it,
+     badges through SSO's `unseen` list (item `kind: answer`, `from: Assistant`; the callout shows no tag and
+     the button **View answer**, the in-drawer pointer "Your answer is ready"), and `chimeFor` plays the existing
+     `MessageSound` only when the drawer is closed, the tab is hidden or the page is not focused (never for the
+     person's own sends, the existing Sounds switch mutes it, a refused play is ignored). Nothing here fires in
+     agency apps: SSO only files deliveries for staff-only apps. Test: `widget-delivered-answer.test.ts`.
      **Walkthrough (2026-10-30):** with `intro.show`, bootstrap may also carry `tour: {steps: [{text,
      suggestions: [{label, prompt}]}], closing} | null` (SSO curates 3 steps, 2 pills each, per app). Only
      the callout button starts it (never the launcher, never on its own; `tour: null` means the button just

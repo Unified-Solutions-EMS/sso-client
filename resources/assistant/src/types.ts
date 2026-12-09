@@ -66,6 +66,13 @@ export interface Support {
     /** The other people at the agency in this conversation (absent from an older SSO). */
     participants?: Array<{ name: string }> | null;
     /**
+     * An answer the Assistant was still working on is on its way into this
+     * conversation (the staff-only CRM's questions about our software,
+     * UNI-2714): the widget looks for it every few seconds until it lands.
+     * Absent or false: nothing pending.
+     */
+    awaiting_answer?: boolean | null;
+    /**
      * Resolved by our team: a new message starts a new conversation that
      * remembers this one, and only "This isn't fixed yet" reopens it. Absent or
      * false (an older SSO, or a conversation the Assistant handled alone):
@@ -117,7 +124,7 @@ export interface UpdatesResponse {
 export interface UnseenItem {
     conversation_id: number;
     message_id: number;
-    kind: 'reply' | 'update' | 'solved' | string;
+    kind: 'reply' | 'update' | 'solved' | 'answer' | string;
     from: string;
     excerpt: string;
     at: string | null;
@@ -207,9 +214,11 @@ export interface Message {
     author?: string | null;
     /**
      * `automated`: an update sent for our team (role staff) telling the person
-     * a fix shipped. Missing, null or anything else: an ordinary message.
+     * a fix shipped. `delivered`: the Assistant's own answer (role assistant)
+     * posted after the turn ended, once it was ready (UNI-2714). Missing, null
+     * or anything else: an ordinary message.
      */
-    kind?: 'automated' | string | null;
+    kind?: 'automated' | 'delivered' | string | null;
     /** The automated update's question. Missing or null: none is asked. */
     confirm?: Confirm | null;
     /** The CRM's id for a teammate's reply, so one heard live and the same one polled later render once. */

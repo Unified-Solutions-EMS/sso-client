@@ -224,6 +224,7 @@ This rule is about the **ePCR form specifically** — not other CloudPCR forms (
 - Never emit an `<?xml ?>` declaration on EMS/DEM XML output. NEMSIS consumers reject it.
 - Use the `NEMSIS-v3.5.0-EMS-BILLING` template for full exports (includes signatures and file attachments).
 - `dem_personnel.is_ems_personnel = false` rows are non-clinical attendants (dispatch, billing, office staff; anyone who rides on calls, including drivers without a certification, is EMS personnel). They are selectable on the PCR crew picker for visibility but **must be excluded** from both the DEM `dPersonnel` registry and the per-PCR `eCrew` section. Don't reintroduce them into either export — see `cloudpcr/app/Services/Nemsis/DemXmlBuilder.php` and `EmsXmlBuilder::buildRepeatingSection()`.
+    - **Documented exception: the Billing copy of a Wheelchair Transport chart (James, 2026-12-10, DEV-96).** A chart whose call type has `chart_kind = 'wheelchair'` is not an EMS record: it skips NEMSIS, state, agency custom and Close Call Rule checks and is never exported to the state or any state-facing endpoint. Its crew is usually a driver with no certification, so the copy CloudPCR sends to Billing (`EmsXmlBuilder` with `forBilling`, plus the `crew` array in the claim-submit body) **includes** crew who are not EMS personnel, so Billing knows who ran the trip. Every state export, DEM export and EMS chart keeps the rule above unchanged. Outside billing vendors receive the same Billing copy.
 
 ---
 

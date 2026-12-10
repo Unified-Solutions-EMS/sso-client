@@ -70,6 +70,16 @@ Read when your task touches: `src/SsoClient.php`, `src/Support/SsoSingleFlight*`
   to merge. An app provisioned before SSO linked the agency's legacy tenant id ends up with exactly
   this shape, and the unique-key violation used to escape the login transaction (UNI-416). Rows are
   never merged automatically.
+- **Impersonated sign-ins (DEV-112).** SSO's `/api/user` sends a top-level `impersonator`
+  (`{id, staffRoles}` of the staff member behind the sign-in, else null). The callback stores it
+  with `SsoSessionState::storeImpersonator()`: the SSO id under the session key `impersonator_id` (the
+  key the Sentry tags, the Assistant proxy and app guards already test with `has()`) and the staff
+  roles under `sso_impersonator_staff_roles`; null or a missing key clears both, so an earlier
+  impersonation never outlives a sign-in as oneself. `forget()` leaves them, like the selected company,
+  because it runs on transient token failures while the person stays signed in. Ask
+  `isImpersonating()` / `impersonatorIsStaff()`; `$user->isStaff()` stays false for the impersonated
+  person, which is right for everything except a staff-only tool, which checks both (CloudPCR's chart
+  XML viewer, DEV-110). Tests: `tests/Feature/SsoCallbackImpersonatorTest.php`.
 
 ---
 

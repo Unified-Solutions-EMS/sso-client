@@ -172,6 +172,11 @@ class SsoCallbackController extends Controller
                 $this->sessionState->storeSelectedCompanyId($company->id);
             }
 
+            // Staff behind an impersonated sign-in (SSO sends null otherwise,
+            // which also clears one left from an earlier sign-in).
+            $impersonator = $payload['impersonator'] ?? null;
+            $this->sessionState->storeImpersonator(is_array($impersonator) ? $impersonator : null);
+
             // Load company-scoped roles if the user model supports it
             if ($company && method_exists($user, 'loadRolesForCompany')) {
                 $user->loadRolesForCompany($company->id);

@@ -24,6 +24,15 @@ class SsoSessionState
 
     public const KEY_TOKEN_LAST_VALIDATED_AT = 'sso_token_last_validated_at';
 
+    /**
+     * The staff member behind an impersonated sign-in: their SSO user id
+     * (SSO's /api/user `impersonator.id`, DEV-112). Apps, Sentry tagging and
+     * the Assistant proxy only ask whether it is set.
+     */
+    public const KEY_IMPERSONATOR_ID = 'impersonator_id';
+
+    public const KEY_IMPERSONATOR_STAFF_ROLES = 'sso_impersonator_staff_roles';
+
     public const KEY_CALLBACK_FAILURES = 'sso_callback_failures';
 
     public const KEY_CALLBACK_FAILED_AT = 'sso_callback_failed_at';
@@ -78,6 +87,53 @@ class SsoSessionState
     public function getSelectedCompanyId(): int|string|null
     {
         return Session::get(self::KEY_SELECTED_COMPANY_ID);
+    }
+
+    /**
+     * Record (or clear, with null) the staff member behind this sign-in, from
+     * SSO's /api/user `impersonator` block.
+     *
+     * @param  array{id?: mixed, staffRoles?: mixed}|null  $impersonator
+     */
+    public function storeImpersonator(?array $impersonator): void
+    {
+        $id = $impersonator['id'] ?? null;
+
+        if (! is_int($id) && ! (is_string($id) && $id !== '')) {
+            Session::forget([self::KEY_IMPERSONATOR_ID, self::KEY_IMPERSONATOR_STAFF_ROLES]);
+
+            return;
+        }
+
+        $roles = $impersonator['staffRoles'] ?? [];
+
+        Session::put(self::KEY_IMPERSONATOR_ID, $id);
+        Session::put(self::KEY_IMPERSONATOR_STAFF_ROLES, is_array($roles) ? array_values(array_filter($roles, 'is_string')) : []);
+    }
+
+    public function isImpersonating(): bool
+    {
+        return Session::has(self::KEY_IMPERSONATOR_ID);
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function impersonatorStaffRoles(): array
+    {
+        $roles = Session::get(self::KEY_IMPERSONATOR_STAFF_ROLES, []);
+
+        return is_array($roles) ? array_values(array_filter($roles, 'is_string')) : [];
+    }
+
+    /**
+     * Whether the person signed in is being impersonated by Unified staff, so
+     * a staff-only tool can open for the staff member while the app still
+     * acts as the person (their agency, their chart access).
+     */
+    public function impersonatorIsStaff(): bool
+    {
+        return $this->isImpersonating() && $this->impersonatorStaffRoles() !== [];
     }
 
     public function storeOAuthState(string $state, string $codeVerifier): void

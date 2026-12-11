@@ -16,6 +16,7 @@ use Unified\SsoClient\MasterData\MasterDataWebhookHandler;
 use Unified\SsoClient\Models\SsoSessionAction;
 use Unified\SsoClient\Release\ReleaseChannel;
 use Unified\SsoClient\Security\SecurityEvents;
+use Unified\SsoClient\Texts\SyncedUserColumns;
 use Unified\SsoClient\Trial\AppTrialJobs;
 use Unified\SsoClient\Trial\Jobs\PurgeTrialThenCleanMirrors;
 use Unified\SsoClient\Trial\Jobs\SeedTrialAfterMasterDataSync;
@@ -689,6 +690,8 @@ class SsoWebhookController extends Controller
 
             $user->forceFill($updates)->save();
 
+            SyncedUserColumns::apply($user, $this->contactColumns($userData));
+
             return $user;
         }
 
@@ -708,7 +711,26 @@ class SsoWebhookController extends Controller
         ]);
         $user->save();
 
+        SyncedUserColumns::apply($user, $this->contactColumns($userData));
+
         return $user;
+    }
+
+    /**
+     * The phone number, when it was verified and the person's text choices,
+     * for the keys this payload carries. A number changed in SSO used to
+     * reach an app only at the person's next sign-in.
+     *
+     * @param  array<string, mixed>  $userData
+     * @return array<string, mixed>
+     */
+    protected function contactColumns(array $userData): array
+    {
+        return array_intersect_key($userData, array_flip([
+            SyncedUserColumns::PHONE_NUMBER,
+            SyncedUserColumns::PHONE_VERIFIED_AT,
+            SyncedUserColumns::TEXT_PREFERENCES,
+        ]));
     }
 
     protected function findUserBySsoId(int|string|null $ssoUserId, ?string $email): mixed
@@ -1391,6 +1413,7 @@ class SsoWebhookController extends Controller
     public static function flushSchemaCache(): void
     {
         self::$companyColumns = [];
+        SyncedUserColumns::flushSchemaCache();
     }
 
     protected function getCompanyModelClass(): string

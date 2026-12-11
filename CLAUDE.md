@@ -48,6 +48,9 @@ the area your task touches before you change it (table below).
 - **Fail silent where the contract says so.** Metrics, security events, Sentry tagging and similar recording never
   break the calling request. Security events group identical repeats into one counted report (criticals never;
   any cache or queue doubt sends them one by one). Detail: `docs/agents/telemetry-and-email.md`.
+- **Every text to a person checks their choice** (`ReceivesTexts::wantsText()` / the `wantsText` scope);
+  sign-in and verification codes excepted; new kinds go into `Texts\TextKind` first. Detail:
+  `docs/agents/auth-and-user-sync.md`.
 - **The Assistant never deletes**, its wording is binding (no "chat", "bot", "AI", "support"; no em
   dashes), and tool `args` are never logged. Detail: `docs/agents/assistant-proxy-and-tools.md`.
 - **Master data mirrors never hard-delete rows an app keeps its own data on** (`ChildRowPolicy`).
@@ -66,7 +69,7 @@ the area your task touches before you change it (table below).
 
 | File | Covers | Read when |
 |---|---|---|
-| `docs/agents/auth-and-user-sync.md` | OAuth login, `SsoSingleFlight`, `SsoUserSynchronizer`, `SyncsCompanyRoles`, roster reconcile, timezone, package migrations | `SsoClient`, login/callback/refresh, `/api/user` payload, company switch, roles per company, staff roles, `users.sso_id`, `/api/internal/roster/*`, timezone |
+| `docs/agents/auth-and-user-sync.md` | OAuth login, `SsoSingleFlight`, `SsoUserSynchronizer`, `SyncsCompanyRoles`, roster reconcile, timezone, package migrations, text message choices | `SsoClient`, login/callback/refresh, `/api/user` payload, company switch, roles per company, staff roles, `users.sso_id`, `/api/internal/roster/*`, timezone, sending a text, `TextKind`, `ReceivesTexts`, `text_preferences` |
 | `docs/agents/webhooks.md` | `POST /api/sso/provision` and every event it handles | `SsoWebhookController`, any webhook event name, `device.revoked`, trial seed or purge, HMAC |
 | `docs/agents/internal-endpoints.md` | Agency status, settings rail, dashboard and action endpoints, health endpoint | `/api/internal/health`, `src/Health/**`, `/api/internal/agency-status/*`, `/api/internal/settings/*`, `AgencyStatusProvider`, `/api/sso/dashboard`, `dashboard_provider` |
 | `docs/agents/assistant-drawer.md` | Assistant overview and the drawer widget | `resources/assistant/**`, `dist/assistant.js`, `<x-unified-assistant />`, launcher, callout, walkthrough, rating, uploads |

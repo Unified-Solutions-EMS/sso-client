@@ -65,6 +65,12 @@ Read when your task touches: `src/Metrics/**`, `src/Sentry/**`, `TagSentryContex
     after `EnforceSsoSessionActions` and before the route runs; a listener on `Illuminate\Auth\Events\Authenticated`
     (fires whenever a session guard learns the user: Filament panels, which skip the `web` group, and sign-ins later in
     the request such as the SSO callback); and `AssistantActorResolver::prepare()`, which tags the two ids SSO named.
+  - **One-off scripts send nothing (DEV-141, 2026-12-12).** When PHP runs from the command line and the script it
+    started with is outside the app folder (`php /tmp/q1.php` through a Laravel Cloud command), `applyGlobal()` adds an
+    event processor that drops every event and transaction: their typos were filed as stable database errors
+    (CLOUDPCR-A9, AA, AC, AD) and the person running them already sees the error. Artisan (tinker, workers, the
+    scheduler), web requests and phpunit start inside the app folder and are untouched. Package tests point
+    `SCRIPT_FILENAME` at the testbench skeleton's `artisan`, because testbench's base path is not where phpunit starts.
   - **Apps add nothing** beyond the package update. App code must not reuse these tag names (SSO's SMS paths set
     `channel` = `sms` inside a `withScope`, which hides the release channel on those events only). Tests:
     `tests/Feature/Sentry/SentryContextTest.php`.

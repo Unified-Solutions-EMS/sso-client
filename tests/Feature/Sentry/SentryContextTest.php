@@ -18,8 +18,12 @@ use Unified\SsoClient\Tests\Feature\Assistant\AssistantTestCase;
 use Unified\SsoClient\Tests\Stubs\Models\Company;
 use Unified\SsoClient\Tests\Stubs\Models\User;
 
+use function Orchestra\Testbench\default_skeleton_path;
+
 class SentryContextTest extends AssistantTestCase
 {
+    private ?string $scriptBefore = null;
+
     protected function setUp(): void
     {
         if (! class_exists(SentrySdk::class)) {
@@ -30,7 +34,17 @@ class SentryContextTest extends AssistantTestCase
         // on it from a booted callback.
         SentrySdk::setCurrentHub(new Hub(null, new Scope));
 
+        $this->scriptBefore = $_SERVER['SCRIPT_FILENAME'] ?? null;
+        $_SERVER['SCRIPT_FILENAME'] = default_skeleton_path('artisan');
+
         parent::setUp();
+    }
+
+    protected function tearDown(): void
+    {
+        $_SERVER['SCRIPT_FILENAME'] = $this->scriptBefore;
+
+        parent::tearDown();
     }
 
     protected function defineEnvironment($app): void

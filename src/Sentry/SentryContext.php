@@ -61,10 +61,43 @@ class SentryContext
      */
     public function applyGlobal(): void
     {
-        $this->configure(function (Scope $scope): void {
+        $dropEverything = $this->runningScriptOutsideApp();
+
+        $this->configure(function (Scope $scope) use ($dropEverything): void {
             $scope->setTag(self::TAG_APP, $this->appSlug());
             $scope->setTag(self::TAG_CHANNEL, ReleaseChannel::current());
+
+            if ($dropEverything) {
+                $scope->addEventProcessor(fn (): null => null);
+            }
         });
+    }
+
+    /**
+     * A one-off script that boots the app from outside it (php /tmp/q1.php
+     * through a Laravel Cloud command, to look something up) is not the app
+     * failing: its typos showed up as stable database errors (CLOUDPCR-AC,
+     * CLOUDPCR-AD), and whoever runs it already sees the error. Artisan,
+     * tinker, workers and phpunit all start from inside the app folder.
+     */
+    private function runningScriptOutsideApp(): bool
+    {
+        if (PHP_SAPI !== 'cli') {
+            return false;
+        }
+
+        try {
+            $script = realpath((string) ($_SERVER['SCRIPT_FILENAME'] ?? ''));
+            $base = realpath(base_path());
+        } catch (Throwable) {
+            return false;
+        }
+
+        if ($script === false || $base === false) {
+            return false;
+        }
+
+        return ! str_starts_with($script, rtrim($base, DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR);
     }
 
     /**

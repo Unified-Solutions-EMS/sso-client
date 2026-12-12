@@ -1,8 +1,8 @@
 # Auth and user sync
 
-Moved verbatim from this repo's `CLAUDE.md` on 2026-11-30. Covers: The OAuth2 login flow (`SsoClient`), `SsoSingleFlight`, `SsoUserSynchronizer` and the `/api/user` contract, `SyncsCompanyRoles`, the roster reconcile endpoint, timezone propagation, and the package's own migrations.
+Moved verbatim from this repo's `CLAUDE.md` on 2026-11-30. Covers: The OAuth2 login flow (`SsoClient`), `SsoSingleFlight`, `SsoUserSynchronizer` and the `/api/user` contract, `SyncsCompanyRoles`, the roster reconcile endpoint, timezone propagation, the package's own migrations, and text message choices (`TextKind`, `ReceivesTexts`).
 
-Read when your task touches: `src/SsoClient.php`, `src/Support/SsoSingleFlight*`, `src/SsoUserSynchronizer.php`, `src/Concerns/SyncsCompanyRoles.php`, `Http\RosterMembersController`, login, callback, refresh tokens, `/api/user` payload, company switch, roles per company, staff roles, `users.sso_id`, timezone, package migrations.
+Read when your task touches: `src/SsoClient.php`, `src/Support/SsoSingleFlight*`, `src/SsoUserSynchronizer.php`, `src/Concerns/SyncsCompanyRoles.php`, `Http\RosterMembersController`, login, callback, refresh tokens, `/api/user` payload, company switch, roles per company, staff roles, `users.sso_id`, timezone, package migrations, text messages, `TextKind`, `ReceivesTexts`, `text_preferences`, `phone_number` sync.
 
 ---
 
@@ -115,5 +115,39 @@ Read when your task touches: `src/SsoClient.php`, `src/Support/SsoSingleFlight*`
   `companies.timezone` in both the login sync and the `company.updated` webhook, guarded by
   `Schema::hasColumn()` so apps that haven't adopted the column ignore it. Apps must NOT ship their
   own timezone selector.
-- **Migrations** — `sso_session_actions` table, `users.staff_roles` and `companies.release_channel` columns,
+- **Migrations** — `sso_session_actions` table, `users.staff_roles`, `users.text_preferences` and `companies.release_channel` columns,
   loaded from the package (each guarded with `Schema::hasColumn()`, so a second copy in an app is harmless).
+
+---
+
+## Text message choices (`TextKind`, `ReceivesTexts`, DEV-122)
+
+- **The catalog** is `Unified\SsoClient\Texts\TextKind` (string-backed enum): one case per kind of
+  text the platform sends a person, each with `label()`, `description()` (customer wording, binding per
+  DEV_GUIDELINES §18) and `defaultEnabled()`. Today: `shift_reminders` (off until the person turns it on),
+  `schedule_changes`, `open_shift_alerts`, `dispatch_alerts`, `agency_messages`, `scheduled_reports` (on,
+  because the platform sent them before people could choose). `TextKind::effective($stored)` gives the full
+  map (stored choice ?? default; unknown keys and non-booleans ignored), `TextKind::catalog()` the list for a
+  settings screen. Sign-in, verification and two-step codes are not in it: they are always sent. Cases are
+  only added, never renamed or removed (stored choices are keyed by the value).
+- **SSO is where people choose** (My Settings, Phone section) and stores only explicit choices in its own
+  `users.text_preferences`. It sends the *effective* map for every kind: `/api/user` as
+  `user.textPreferences`, `user.created` / `user.updated` as `user.text_preferences`.
+- **Sync:** `SsoUserSynchronizer` (sign-in) writes `user.textPreferences` and `user.phoneVerifiedAt`;
+  `SsoWebhookController::upsertUser()` (`user.created` / `user.updated`) writes `phone_number`,
+  `phone_verified_at` and `text_preferences`. Both go through `Texts\SyncedUserColumns::apply()`: only keys
+  the payload carries, only columns the app's `users` table has (cached `Schema::hasColumn()`), saved only
+  when something changed. The stored map keeps every boolean SSO sent, including kinds this package
+  version does not know yet. Until DEV-122 the webhook did not write `phone_number` at all, so a number
+  changed in SSO reached an app only at the person's next sign-in.
+- **Column:** `users.text_preferences` (json, nullable) comes from the package migration
+  `2026_12_10_000000_add_text_preferences_to_users_table`, loaded automatically and guarded like
+  `staff_roles`, so `php artisan migrate` after the package update is all. `phone_verified_at` is
+  written only where the app already has that column; the package does not add it.
+- **Apps that text people:** `use Unified\SsoClient\Concerns\ReceivesTexts;` on the `User` model (it casts
+  the column to `array`). One person: `$user->wantsText(TextKind::ShiftReminders)`. A list:
+  `User::query()->wantsText(TextKind::AgencyMessages)` (MySQL and SQLite; a missing key or a null column
+  counts as the default; with no column yet, a kind that starts on keeps everyone and one that starts off
+  keeps nobody). `$user->textPreferences()` returns the full effective map. Every text to a person goes
+  through one of these; never send a kind the person turned off. Tests: `TextKindTest`,
+  `ReceivesTextsTest`, `TextPreferencesSyncTest`.

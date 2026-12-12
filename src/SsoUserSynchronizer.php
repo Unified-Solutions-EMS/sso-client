@@ -17,6 +17,7 @@ use Unified\SsoClient\MasterData\Personnel\Jobs\PullPersonnelRecord;
 use Unified\SsoClient\MasterData\Personnel\PersonnelMirror;
 use Unified\SsoClient\MasterData\Qualifications\QualificationMirror;
 use Unified\SsoClient\Release\ReleaseChannel;
+use Unified\SsoClient\Texts\SyncedUserColumns;
 
 class SsoUserSynchronizer implements SsoUserSynchronizerContract
 {
@@ -52,7 +53,8 @@ class SsoUserSynchronizer implements SsoUserSynchronizerContract
      *
      * Expects the normalized payload from the SSO /api/user endpoint:
      * {
-     *   "user": { "id", "email", "displayName", "firstName", "lastName", "username", "legacySsoId" },
+     *   "user": { "id", "email", "displayName", "firstName", "lastName", "username", "legacySsoId",
+     *             "phoneNumber", "phoneVerifiedAt", "textPreferences": { "<kind>": bool } },
      *   "companies": [ { "id", "name", "legacyTenantId", "roles": [...] } ],
      *   "selectedCompany": { "id", "name", "legacyTenantId", "roles": [...] },
      *   "staffRoles": [ "global-admin", ... ]
@@ -79,6 +81,7 @@ class SsoUserSynchronizer implements SsoUserSynchronizerContract
         $username = $userData['username'] ?? null;
         $phoneNumber = $userData['phoneNumber'] ?? null;
         $staffRoles = $payload['staffRoles'] ?? [];
+        $contactColumns = self::contactColumns($userData);
 
         if (! $ssoUserId && ! $email) {
             Log::warning('SSO sync: No user ID or email in payload');
@@ -86,10 +89,11 @@ class SsoUserSynchronizer implements SsoUserSynchronizerContract
             return [null, null];
         }
 
-        return DB::transaction(function () use ($ssoUserId, $legacySsoId, $email, $displayName, $username, $phoneNumber, $companies, $selectedCompany, $staffRoles) {
+        return DB::transaction(function () use ($ssoUserId, $legacySsoId, $email, $displayName, $username, $phoneNumber, $companies, $selectedCompany, $staffRoles, $contactColumns) {
             $user = $this->findOrCreateUser($ssoUserId, $legacySsoId, $email, $displayName, $username, $phoneNumber);
 
             $this->syncStaffRoles($user, $staffRoles);
+            SyncedUserColumns::apply($user, $contactColumns);
 
             $localCompanies = $this->resolveCompanies($companies, $user);
 
@@ -703,6 +707,7 @@ class SsoUserSynchronizer implements SsoUserSynchronizerContract
     public static function flushSchemaCache(): void
     {
         self::$timezoneColumnSupport = [];
+        SyncedUserColumns::flushSchemaCache();
         ReleaseChannel::flushSchemaCache();
         self::$qualificationMirrorInstalled = null;
         self::$divisionMirrorInstalled = null;
@@ -786,6 +791,29 @@ class SsoUserSynchronizer implements SsoUserSynchronizerContract
         } catch (\Throwable) {
             return true;
         }
+    }
+
+    /**
+     * When the phone number was verified and the person's text choices, for
+     * the keys this /api/user payload carries (an older SSO sends neither).
+     * The number itself is written by findOrCreateUser().
+     *
+     * @param  array<string, mixed>  $userData
+     * @return array<string, mixed>
+     */
+    protected static function contactColumns(array $userData): array
+    {
+        $columns = [];
+
+        if (array_key_exists('phoneVerifiedAt', $userData)) {
+            $columns[SyncedUserColumns::PHONE_VERIFIED_AT] = $userData['phoneVerifiedAt'];
+        }
+
+        if (array_key_exists('textPreferences', $userData)) {
+            $columns[SyncedUserColumns::TEXT_PREFERENCES] = $userData['textPreferences'];
+        }
+
+        return $columns;
     }
 
     /**

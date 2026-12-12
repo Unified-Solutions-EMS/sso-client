@@ -35,6 +35,8 @@ abstract class TestCase extends Orchestra
             $table->string('sso_id')->nullable();
             $table->string('sso_username')->nullable();
             $table->string('phone_number')->nullable();
+            $table->timestamp('phone_verified_at')->nullable();
+            $table->json('text_preferences')->nullable();
             $table->timestamp('last_login_at')->nullable();
             $table->timestamp('email_verified_at')->nullable();
             $table->timestamps();

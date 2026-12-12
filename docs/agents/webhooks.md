@@ -18,6 +18,9 @@ Read when your task touches: `src/Http/SsoWebhookController.php`, any webhook ev
   so SSO can ship new events before any app handles them (pinned by `SsoWebhookUnknownEventTest`; the
   retired `personnel.*` names and `person.created` stay unknown, `person.updated|deactivated` go to the
   personnel mirror).
+  **`user.created` / `user.updated` also carry the person's phone and text choices** (DEV-122):
+  `upsertUser()` writes `phone_number`, `phone_verified_at` and `text_preferences` when the payload has the
+  key and the app's `users` table has the column. See "Text message choices" in `auth-and-user-sync.md`.
   **`device.revoked`** `{company:{id}, user:{id}, device:{id}}` ends the named user's sessions in this
   app: on the database session driver it deletes that user's `sessions` rows (which carry the OAuth
   tokens), and on every driver it queues a `force_logout` session action so a request already past the

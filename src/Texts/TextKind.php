@@ -23,6 +23,7 @@ enum TextKind: string
     case DispatchAlerts = 'dispatch_alerts';
     case AgencyMessages = 'agency_messages';
     case ScheduledReports = 'scheduled_reports';
+    case SupportUpdates = 'support_updates';
 
     public function label(): string
     {
@@ -33,6 +34,7 @@ enum TextKind: string
             self::DispatchAlerts => 'Dispatch alerts',
             self::AgencyMessages => 'Messages from your agency',
             self::ScheduledReports => 'Scheduled reports',
+            self::SupportUpdates => 'Support updates',
         };
     }
 
@@ -45,6 +47,7 @@ enum TextKind: string
             self::DispatchAlerts => 'When your unit is dispatched, reassigned or cleared.',
             self::AgencyMessages => "Texts your agency's administrators send to staff.",
             self::ScheduledReports => 'Links to reports your agency schedules for you.',
+            self::SupportUpdates => 'Alerts you picked on the Support page about your requests with Unified Solutions.',
         };
     }
 

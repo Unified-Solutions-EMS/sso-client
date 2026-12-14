@@ -126,7 +126,9 @@ Read when your task touches: `src/SsoClient.php`, `src/Support/SsoSingleFlight*`
   text the platform sends a person, each with `label()`, `description()` (customer wording, binding per
   DEV_GUIDELINES §18) and `defaultEnabled()`. Today: `shift_reminders` (off until the person turns it on),
   `schedule_changes`, `open_shift_alerts`, `dispatch_alerts`, `agency_messages`, `scheduled_reports` (on,
-  because the platform sent them before people could choose). `TextKind::effective($stored)` gives the full
+  because the platform sent them before people could choose), `support_updates` (DEV-355, on: an
+  administrator already opts in alert by alert on SSO's Support page, so this switch is the one place to
+  stop all of them; James 2026-12-14 chose one kind for every Support text). `TextKind::effective($stored)` gives the full
   map (stored choice ?? default; unknown keys and non-booleans ignored), `TextKind::catalog()` the list for a
   settings screen. Sign-in, verification and two-step codes are not in it: they are always sent. Cases are
   only added, never renamed or removed (stored choices are keyed by the value).

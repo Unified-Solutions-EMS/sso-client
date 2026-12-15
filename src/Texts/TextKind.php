@@ -24,6 +24,7 @@ enum TextKind: string
     case AgencyMessages = 'agency_messages';
     case ScheduledReports = 'scheduled_reports';
     case SupportUpdates = 'support_updates';
+    case ChartMentions = 'chart_mentions';
 
     public function label(): string
     {
@@ -35,6 +36,7 @@ enum TextKind: string
             self::AgencyMessages => 'Messages from your agency',
             self::ScheduledReports => 'Scheduled reports',
             self::SupportUpdates => 'Support updates',
+            self::ChartMentions => 'Tagged in a chart note',
         };
     }
 
@@ -48,6 +50,7 @@ enum TextKind: string
             self::AgencyMessages => "Texts your agency's administrators send to staff.",
             self::ScheduledReports => 'Links to reports your agency schedules for you.',
             self::SupportUpdates => 'Alerts you picked on the Support page about your requests with Unified Solutions.',
+            self::ChartMentions => 'When someone tags you in a note on a chart.',
         };
     }
 

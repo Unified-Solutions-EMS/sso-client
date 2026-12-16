@@ -19,6 +19,7 @@ class TextKindTest extends TestCase
             'agency_messages' => true,
             'scheduled_reports' => true,
             'support_updates' => true,
+            'chart_mentions' => true,
         ], array_combine(array_map(static fn (TextKind $kind): string => $kind->value, TextKind::cases()), $defaults));
     }
 

@@ -10,7 +10,9 @@ import { MessageSound } from './sound';
 import { styles } from './styles';
 import { UNSEEN_DELAY_MS, UNSEEN_POLL_MAX_MS, UNSEEN_POLL_MS, badgeText, elsewhereLabel, renderUnseenCallout, unseenItems } from './unseen';
 import { UPLOAD_COPY, stillReading, waitUntilRead } from './upload';
-import type { Action, BootstrapResponse, CallbackResponse, Confirm, Conversation, ConversationSummary, Handoff, Intro, Message, MessageAttachment, MessageLink, Offer, PlanChange, Rating, Reach, ReviewPlan, ReviewResponse, Suggestion, Support, Tour, TourStep, TurnResponse, Unseen, UnseenItem, WidgetSettings } from './types';
+import { type TableRegistration, applyTableCommand, registerTable, unregisterTable, validTableCommands } from './tables';
+import { type DataGridLike, type DataGridOptions, dataGridRegistration } from './tables-devextreme';
+import type { Action, BootstrapResponse, CallbackResponse, Confirm, Conversation, ConversationSummary, Handoff, Intro, Message, MessageAttachment, MessageLink, Offer, PlanChange, Rating, Reach, ReviewPlan, ReviewResponse, Suggestion, Support, TableChange, Tour, TourStep, TurnResponse, Unseen, UnseenItem, WidgetSettings } from './types';
 
 /** Where the handoff points when no team is behind the Assistant. */
 const SUPPORT_EMAIL = 'support@unified-solutions.io';
@@ -51,6 +53,9 @@ const COPY = {
     undo: 'Undo',
     undone: 'Undone',
     undoing: 'Undoing',
+    tableMissing: 'That table is not on this page any more, so nothing changed.',
+    tableFailed: 'I could not change that table. It is back the way it was.',
+    tableUndoMissing: 'That table is not on this page any more, so there is nothing to undo.',
     reviewTitle: 'Review these changes',
     reviewHint: 'Take out anything you do not want, then approve.',
     needsCare: 'Needs extra care. Check to include it.',
@@ -265,6 +270,9 @@ const APPLIED_PLAN_STATUSES = ['approved', 'executing', 'applied', 'completed'];
 /** Host pages listen for this to refetch what the assistant just changed. */
 const ACTION_EVENT = 'unified-assistant:action';
 
+/** Fired once window.UnifiedAssistant exists, so a page that mounted first can register its tables. */
+const READY_EVENT = 'unified-assistant:ready';
+
 /** How often to ask for our team's replies: drawer open and showing, or not. */
 const TEAM_POLL_OPEN_MS = 5000;
 const TEAM_POLL_HIDDEN_MS = 20000;
@@ -402,6 +410,11 @@ function announceActions(actions: Action[], undone?: number): void {
     }
 
     window.dispatchEvent(new CustomEvent(ACTION_EVENT, { detail }));
+}
+
+/** A table change on the page: no SSO action, so `actions` is empty and `table` says what changed. */
+function announceTableChange(change: TableChange): void {
+    window.dispatchEvent(new CustomEvent(ACTION_EVENT, { detail: { actions: [], table: { id: change.table, change: change.id, summary: change.summary, undone: change.undone } } }));
 }
 
 interface SettingsWithContext extends WidgetSettings {
@@ -563,6 +576,8 @@ class AssistantWidget {
 
     /** Files added and read, waiting to go with the next message. */
     private pendingFiles: Array<{ id: number; name: string; size: number }> = [];
+    /** Undo for each table change made in this page view (DEV-410): the saved view, kept only here. */
+    private tableUndos = new Map<string, () => void>();
 
     private pendingEl!: HTMLDivElement;
 
@@ -1731,9 +1746,10 @@ class AssistantWidget {
         }
 
         const actions = realActions(message.actions);
+        const tableChanges = message.tableChanges ?? [];
 
-        if (actions.length > 0) {
-            turn.append(h('div', { class: 'chips' }, ...actions.map((action) => this.renderChip(action))));
+        if (actions.length > 0 || tableChanges.length > 0) {
+            turn.append(h('div', { class: 'chips' }, ...actions.map((action) => this.renderChip(action)), ...tableChanges.map((change) => this.renderTableChip(change))));
         }
 
         if (message.review && !this.visitor()) {
@@ -1982,6 +1998,67 @@ class AssistantWidget {
         }
 
         return chip;
+    }
+
+    private renderTableChip(change: TableChange): HTMLElement {
+        const chip = h('div', { class: `chip table-change${change.undone ? ' undone' : ''}` });
+        chip.append(h('span', { class: 'mark' }, svg(icons.check, 16)), h('div', { class: 'text' }, h('div', {}, change.summary)));
+
+        if (change.undone || !this.tableUndos.has(change.id)) {
+            if (change.undone) {
+                chip.append(h('span', { class: 'status' }, COPY.undone));
+            }
+
+            return chip;
+        }
+
+        const button = h('button', { class: 'btn ghost sm', type: 'button' }, COPY.undo);
+        button.addEventListener('click', () => {
+            const undo = this.tableUndos.get(change.id);
+
+            try {
+                undo?.();
+            } catch {
+                this.tableUndos.delete(change.id);
+                button.remove();
+                this.appendNotice(COPY.tableUndoMissing);
+
+                return;
+            }
+
+            this.tableUndos.delete(change.id);
+            change.undone = true;
+            chip.classList.add('undone');
+            button.replaceWith(h('span', { class: 'status' }, COPY.undone));
+            announceTableChange(change);
+        });
+        chip.append(button);
+
+        return chip;
+    }
+
+    /**
+     * Runs the reply's table commands on this page's tables. Each that worked
+     * becomes a chip with Undo (the saved view, kept here); one that did not
+     * gets a plain line instead.
+     */
+    private applyTableCommands(turn: TurnResponse): { changes: TableChange[]; problems: string[] } {
+        const changes: TableChange[] = [];
+        const problems: string[] = [];
+
+        for (const command of validTableCommands(turn.table_commands)) {
+            const result = applyTableCommand(command);
+
+            if (!result.ok) {
+                problems.push(result.reason === 'missing' ? COPY.tableMissing : COPY.tableFailed);
+                continue;
+            }
+
+            this.tableUndos.set(command.id, result.undo);
+            changes.push({ id: command.id, table: command.table, summary: command.summary.trim(), undone: false });
+        }
+
+        return { changes, problems: Array.from(new Set(problems)) };
     }
 
     private async undo(action: Action, chip: HTMLElement, button: HTMLButtonElement): Promise<void> {
@@ -2446,6 +2523,11 @@ class AssistantWidget {
             handoff: turn.handoff ?? null,
             links: turn.links ?? null,
         };
+        const tables = this.applyTableCommands(turn);
+
+        if (tables.changes.length > 0) {
+            message.tableChanges = tables.changes;
+        }
 
         if (turn.error) {
             message.content = message.content || turn.error;
@@ -2472,7 +2554,7 @@ class AssistantWidget {
             return;
         }
 
-        if (message.content || message.actions?.length || message.review || message.handoff || message.links?.length) {
+        if (message.content || message.actions?.length || message.review || message.handoff || message.links?.length || message.tableChanges?.length) {
             this.push(message);
         }
 
@@ -2480,13 +2562,17 @@ class AssistantWidget {
             this.appendNotice(turn.notice);
         }
 
+        tables.problems.forEach((problem) => this.appendNotice(problem));
+
         if (actions.length > 0) {
             announceActions(actions);
         }
 
+        tables.changes.forEach((change) => announceTableChange(change));
+
         const applied = turn.review !== null && turn.review !== undefined && APPLIED_PLAN_STATUSES.includes(turn.review.status);
 
-        if ((turn.turn_state ?? 'complete') === 'complete' && (actions.length > 0 || applied)) {
+        if ((turn.turn_state ?? 'complete') === 'complete' && (actions.length > 0 || tables.changes.length > 0 || applied)) {
             this.offerFeedback(typeof turn.message_id === 'number' ? turn.message_id : null);
         }
 
@@ -3761,6 +3847,9 @@ declare global {
             ask(text: string): void;
             setSetupApp(slug: string | null): void;
             dismissIntro(): void;
+            registerTable(id: string, registration: TableRegistration): () => void;
+            unregisterTable(id: string): void;
+            registerDataGrid(id: string, grid: DataGridLike, options?: DataGridOptions): () => void;
         };
     }
 }
@@ -3799,7 +3888,11 @@ function readSettings(): SettingsWithContext | null {
         ask: (text: string) => widget.ask(text),
         setSetupApp: (slug: string | null) => widget.setSetupApp(slug),
         dismissIntro: () => widget.dismissIntro(),
+        registerTable,
+        unregisterTable,
+        registerDataGrid: (id: string, grid: DataGridLike, options?: DataGridOptions) => registerTable(id, dataGridRegistration(grid, options)),
     };
+    window.dispatchEvent(new CustomEvent(READY_EVENT));
 
     const start = (): void => void widget.boot();
 

@@ -243,3 +243,50 @@ Read when your task touches: `resources/assistant/**`, `dist/assistant.js`, `<x-
      SSO's `error` and sends nothing. An upload answer without `status: 'reading'` (an older SSO that read the
      file in the request) sends the message at once, as before. Tests: `resources/assistant/tests/upload.test.ts`,
      `widget-upload.test.ts`.
+     **Tables on the page (DEV-410, 2026-12-16):** the Assistant can filter, search, sort, group, total
+     and show, hide, move or pin the columns of a grid the person is looking at. `src/tables.ts` keeps the
+     registry on `window.__unifiedAssistantTables` (a `Map`, so a page that registers before the bundle
+     loads, or across an Inertia page change, is still found) and `window.UnifiedAssistant` gains
+     `registerTable(id, {title, columns, status?, getState, setState, apply, element?})` (answers an
+     unregister function that only removes that same registration), `unregisterTable(id)` and
+     `registerDataGrid(id, dxDataGridInstance, {title?, exclude?})`, which wraps a DevExtreme grid through
+     `src/tables-devextreme.ts` (public grid API only: `columnOption`, `option('filterValue' |
+     'summary.totalItems' | 'searchPanel.text')`, `state()`, `clearFilter`, `searchByText`, `clearSorting`,
+     `clearGrouping`, `beginUpdate`/`endUpdate`; the bundle does not depend on DevExtreme). The widget fires
+     `unified-assistant:ready` once `window.UnifiedAssistant` exists. A registration with `element` counts only
+     while that element is connected. **What is sent:** every turn's `page.tables` holds, per table (at most
+     5), its id, title and columns (at most 60: dataField, caption, dataType, visible, allowSorting /
+     allowFiltering / allowGrouping, sortOrder / sortIndex, groupIndex, visibleIndex, fixed / fixedPosition)
+     plus `filtered`, `filtered_fields`, `searching` and `totals` (field + summary type). **Never a row, a
+     cell value, the filter's values or the search text.** A table that throws or describes no columns is
+     left out; no table means no `page.tables` key at all. **What comes back:** a turn may carry
+     `table_commands: [{id, table, summary, commands: [{name, args}]}]`, `name` one of DevExtreme's
+     predefined commands (`filterValue` {expression, combine: 'and'|null}, `clearFilter`, `searching`
+     {text}, `sorting` {dataField, sortOrder asc|desc|none}, `clearSorting`, `grouping` {dataField,
+     groupIndex, -1 ungroups}, `clearGrouping`, `summary` {totalItems: [{column, summaryType}]},
+     `clearSummary`, `columnsVisibility`, `columnsReorder`, `columnsPinning`). For each, the widget saves
+     the table's `getState()`, calls `apply(commands)` and shows the summary as a chip (`.chip.table-change`)
+     with **Undo**, which calls `setState(saved)` in the browser without asking SSO and turns the chip to
+     "Undone". If `apply` throws, the saved state is put back and the drawer says "I could not change that
+     table. It is back the way it was."; a table no longer on the page gets "That table is not on this page
+     any more, so nothing changed." (and, on Undo, "... so there is nothing to undo."). Each change and each
+     undo fires `unified-assistant:action` with `{actions: [], table: {id, change, summary, undone}}`.
+     Table chips live only in this page view (SSO does not store them), and a table change counts as a
+     finished task for the feedback card. Tests: `resources/assistant/tests/widget-tables.test.ts`,
+     `tables-devextreme.test.ts`.
+     **Wiring a React page (Reporting first):**
+     ```tsx
+     useEffect(() => {
+         const grid = gridRef.current?.instance();
+         let off: (() => void) | undefined;
+         const register = () => { off = window.UnifiedAssistant?.registerDataGrid?.('runs', grid, { title: 'Runs this week' }); };
+         if (grid) {
+             if (window.UnifiedAssistant) register(); else window.addEventListener('unified-assistant:ready', register, { once: true });
+         }
+         return () => { window.removeEventListener('unified-assistant:ready', register); off?.(); };
+     }, []);
+     ```
+     Give each grid a stable id per page and the title shown above it. Columns that hold controlled React
+     props (`sortOrder`, `groupIndex`, `visible`, `filterValue` passed as props on every render) will be put
+     back by React on the next render: leave those uncontrolled on a registered grid.
+

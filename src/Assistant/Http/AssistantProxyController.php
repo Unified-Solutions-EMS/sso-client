@@ -47,6 +47,7 @@ class AssistantProxyController extends Controller
             'page' => ['sometimes', 'array'],
             'page.url' => ['sometimes', 'nullable', 'string', 'max:2048'],
             'page.title' => ['sometimes', 'nullable', 'string', 'max:512'],
+            ...self::pageTableRules(),
             'setup_app' => ['sometimes', 'nullable', 'string', 'max:64'],
             'conversation_id' => ['sometimes', 'nullable', 'integer'],
             'attachments' => ['sometimes', 'nullable', 'array', 'max:10'],
@@ -54,6 +55,46 @@ class AssistantProxyController extends Controller
         ]);
 
         return $this->forward($request, 'post', '/turn', $body);
+    }
+
+    /**
+     * The tables the page registered for the Assistant (DEV-410): columns and
+     * whether the view is sorted, grouped, filtered or searched, never a row
+     * or a cell value. Untrusted page input: only these keys are forwarded
+     * (validate() keeps nothing else) and every list and string is capped.
+     *
+     * @return array<string, list<string>>
+     */
+    public static function pageTableRules(): array
+    {
+        $field = 'regex:/^[A-Za-z0-9_.$\[\]-]+$/';
+
+        return [
+            'page.tables' => ['sometimes', 'nullable', 'array', 'max:5'],
+            'page.tables.*.id' => ['required', 'string', 'max:64', 'regex:/^[A-Za-z0-9_.:-]+$/'],
+            'page.tables.*.title' => ['sometimes', 'nullable', 'string', 'max:120'],
+            'page.tables.*.columns' => ['required', 'array', 'min:1', 'max:60'],
+            'page.tables.*.columns.*.dataField' => ['required', 'string', 'max:128', $field],
+            'page.tables.*.columns.*.caption' => ['sometimes', 'nullable', 'string', 'max:128'],
+            'page.tables.*.columns.*.dataType' => ['sometimes', 'nullable', 'string', 'in:string,number,date,datetime,boolean,object'],
+            'page.tables.*.columns.*.visible' => ['sometimes', 'boolean'],
+            'page.tables.*.columns.*.allowSorting' => ['sometimes', 'boolean'],
+            'page.tables.*.columns.*.allowFiltering' => ['sometimes', 'boolean'],
+            'page.tables.*.columns.*.allowGrouping' => ['sometimes', 'boolean'],
+            'page.tables.*.columns.*.sortOrder' => ['sometimes', 'nullable', 'in:asc,desc'],
+            'page.tables.*.columns.*.sortIndex' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:999'],
+            'page.tables.*.columns.*.groupIndex' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:999'],
+            'page.tables.*.columns.*.visibleIndex' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:999'],
+            'page.tables.*.columns.*.fixed' => ['sometimes', 'boolean'],
+            'page.tables.*.columns.*.fixedPosition' => ['sometimes', 'nullable', 'in:left,right'],
+            'page.tables.*.filtered' => ['sometimes', 'boolean'],
+            'page.tables.*.filtered_fields' => ['sometimes', 'array', 'max:60'],
+            'page.tables.*.filtered_fields.*' => ['string', 'max:128', $field],
+            'page.tables.*.searching' => ['sometimes', 'boolean'],
+            'page.tables.*.totals' => ['sometimes', 'array', 'max:20'],
+            'page.tables.*.totals.*.dataField' => ['required', 'string', 'max:128', $field],
+            'page.tables.*.totals.*.summaryType' => ['required', 'in:sum,min,max,avg,count'],
+        ];
     }
 
     /**

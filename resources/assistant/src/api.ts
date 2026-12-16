@@ -1,3 +1,4 @@
+import { describeTables } from './tables';
 import type {
     BestTime,
     BootstrapResponse,
@@ -56,10 +57,14 @@ export class AssistantApi {
     }
 
     async send(message: string, setupApp: string | null, conversationId: number | string | null = null, attachments: number[] = []): Promise<TurnResponse> {
-        const body: Record<string, unknown> = {
-            message,
-            page: { url: location.href, title: document.title },
-        };
+        const page: Record<string, unknown> = { url: location.href, title: document.title };
+        const tables = describeTables();
+
+        if (tables.length > 0) {
+            page.tables = tables;
+        }
+
+        const body: Record<string, unknown> = { message, page };
 
         if (setupApp) {
             body.setup_app = setupApp;

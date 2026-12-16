@@ -23,6 +23,9 @@ class StubTrainingCloner implements TrainingCloner
             ->copy('station_phones', fn (CloneTable $t) => $t
                 ->childOf('station_id', 'stations')
                 ->columns(['phone']))
+            ->copy('station_notes', fn (CloneTable $t) => $t
+                ->childOf('station_id', 'stations')
+                ->columns(['note']))
             ->copy('units', fn (CloneTable $t) => $t
                 ->columns(['name'])
                 ->remap('station_id', 'stations')

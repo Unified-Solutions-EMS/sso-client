@@ -56,7 +56,7 @@ final class ClonePlan
             throw new InvalidArgumentException("Training clone: [{$table}] names no columns to copy.");
         }
 
-        foreach ([$definition->keyName(), $definition->companyColumnName()] as $forbidden) {
+        foreach ([$definition->keyName(), $definition->protectedCompanyColumn()] as $forbidden) {
             if ($forbidden !== null && in_array($forbidden, $definition->writtenColumns(), true)) {
                 throw new InvalidArgumentException("Training clone: [{$table}] may not copy [{$forbidden}]; the copy gets its own.");
             }

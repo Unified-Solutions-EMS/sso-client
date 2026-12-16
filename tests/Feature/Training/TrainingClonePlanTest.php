@@ -35,6 +35,17 @@ class TrainingClonePlanTest extends TrainingTestCase
             $table->unsignedBigInteger('company_id');
         });
 
+        Schema::create('stations_with_refs', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('company_id');
+            $table->unsignedBigInteger('station_id')->nullable();
+            $table->unsignedBigInteger('country_id')->nullable();
+            $table->unsignedBigInteger('home_station')->nullable();
+            $table->foreign('station_id')->references('id')->on('stations');
+            $table->foreign('home_station')->references('id')->on('stations');
+            $table->foreign('country_id')->references('id')->on('countries');
+        });
+
         Schema::create('countries', function (Blueprint $table): void {
             $table->id();
             $table->string('name');
@@ -45,7 +56,8 @@ class TrainingClonePlanTest extends TrainingTestCase
     {
         return ClonePlan::make()
             ->copy('stations', fn (CloneTable $t) => $t->columns(['name']))
-            ->skip('incidents', 'Patient charts are never copied.');
+            ->skip('incidents', 'Patient charts are never copied.')
+            ->skip('stations_with_refs', 'Not copied in these tests.');
     }
 
     private function assertFailsWith(callable $check, string $needle): void
@@ -95,7 +107,8 @@ class TrainingClonePlanTest extends TrainingTestCase
 
         $plan = ClonePlan::make()
             ->copy('stations', fn (CloneTable $t) => $t->columns(['name', 'colour']))
-            ->skip('incidents', 'Patient charts are never copied.');
+            ->skip('incidents', 'Patient charts are never copied.')
+            ->skip('stations_with_refs', 'Not copied in these tests.');
 
         $this->assertFailsWith(fn () => $this->assertTrainingClonePlanCoversEveryTable($plan), 'stations.colour: no such column');
     }
@@ -161,5 +174,67 @@ class TrainingClonePlanTest extends TrainingTestCase
         $this->expectExceptionMessage('names no columns');
 
         ClonePlan::make()->copy('stations', fn (CloneTable $t) => $t);
+    }
+
+    public function test_a_child_table_never_copies_or_sets_its_company_column(): void
+    {
+        $definitions = [
+            'columns' => fn (CloneTable $t) => $t->childOf('station_id', 'stations')->columns(['company_id']),
+            'remap' => fn (CloneTable $t) => $t->childOf('station_id', 'stations')->columns(['note'])->remap('company_id', 'stations'),
+            'transform' => fn (CloneTable $t) => $t->childOf('station_id', 'stations')->transform('company_id', fn ($v) => $v),
+            'set' => fn (CloneTable $t) => $t->childOf('station_id', 'stations')->set('company_id', 1),
+            'shared' => fn (CloneTable $t) => $t->childOf('station_id', 'stations')->shared('company_id', 'no'),
+            'own company column' => fn (CloneTable $t) => $t->companyColumn('agency_id')->childOf('station_id', 'stations')->columns(['agency_id']),
+        ];
+
+        foreach ($definitions as $label => $define) {
+            try {
+                ClonePlan::make()->copy('stations', fn (CloneTable $t) => $t->columns(['name']))->copy('station_notes', $define);
+                $this->fail("A child table writing its company column through {$label} should be refused.");
+            } catch (InvalidArgumentException $e) {
+                $this->assertStringContainsString('may not copy', $e->getMessage(), $label);
+            }
+        }
+    }
+
+    private function planWithRefs(\Closure $define): ClonePlan
+    {
+        return ClonePlan::make()
+            ->copy('stations', fn (CloneTable $t) => $t->columns(['name']))
+            ->skip('incidents', 'Patient charts are never copied.')
+            ->copy('stations_with_refs', $define);
+    }
+
+    public function test_a_raw_copied_foreign_key_to_an_agency_table_fails_the_shared_test(): void
+    {
+        $this->assertFailsWith(fn () => $this->assertTrainingClonePlanCoversEveryTable(
+            $this->planWithRefs(fn (CloneTable $t) => $t->columns(['home_station'])),
+        ), 'stations_with_refs.home_station points at stations, which is copied');
+
+        $this->assertFailsWith(fn () => $this->assertTrainingClonePlanCoversEveryTable(
+            $this->planWithRefs(fn (CloneTable $t) => $t->shared('station_id', 'Claimed shared, but it is an agency row.')),
+        ), 'stations_with_refs.station_id points at stations');
+
+        // A foreign key to an agency table the plan does not copy fails too.
+        $plan = ClonePlan::make()
+            ->skip('stations', 'Not copied here.')
+            ->skip('incidents', 'Charts.')
+            ->copy('stations_with_refs', fn (CloneTable $t) => $t->columns(['home_station']));
+        $this->assertFailsWith(fn () => $this->assertTrainingClonePlanCoversEveryTable($plan), 'points at the agency table stations');
+    }
+
+    public function test_a_raw_copied_id_column_must_be_declared_shared_with_a_reason(): void
+    {
+        $this->assertFailsWith(fn () => $this->assertTrainingClonePlanCoversEveryTable(
+            $this->planWithRefs(fn (CloneTable $t) => $t->columns(['country_id'])),
+        ), "stations_with_refs.country_id is copied as it is: remap(...) it, or declare shared('country_id', reason)");
+
+        $this->assertTrainingClonePlanCoversEveryTable(
+            $this->planWithRefs(fn (CloneTable $t) => $t->shared('country_id', 'Countries are one platform-wide list.')->remap('station_id', 'stations')),
+        );
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('needs a reason');
+        (new CloneTable('stations_with_refs'))->shared('country_id', ' ');
     }
 }

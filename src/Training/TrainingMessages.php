@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Unified\SsoClient\Training;
 
+use Illuminate\Auth\Notifications\ResetPassword;
+use Illuminate\Auth\Notifications\VerifyEmail;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Mail\Events\MessageSending;
 use Illuminate\Notifications\AnonymousNotifiable;
@@ -34,6 +36,20 @@ class TrainingMessages
     public const PAYLOAD_KEY = 'unified_training_company_id';
 
     private const MEMO_SECONDS = 30;
+
+    /**
+     * Always sent: sign-in and security messages. Laravel's own password
+     * reset and email verification notifications (and subclasses) do not
+     * carry {@see SecurityMessage}, so they are named here.
+     */
+    public const ALWAYS_SENT = [
+        SecurityMessage::class,
+        ResetPassword::class,
+        VerifyEmail::class,
+    ];
+
+    /** @var array{0: bool, 1: int}|null whether any company here is a training account, and when it was asked */
+    private ?array $anyTraining = null;
 
     /** @var array<string, int|string> pin key => local company id, newest last */
     private array $pins = [];
@@ -142,6 +158,10 @@ class TrainingMessages
      */
     public function queuePayload(): array
     {
+        if (! $this->anyTrainingAccount()) {
+            return [];
+        }
+
         $id = $this->currentCompanyId();
 
         return $id !== null && $this->isTrainingId($id) ? [self::PAYLOAD_KEY => $id] : [];
@@ -150,7 +170,7 @@ class TrainingMessages
     /** For the NotificationSending listener. */
     public function shouldStopNotification(mixed $notifiable, object $notification, string $channel): bool
     {
-        if ($notification instanceof SecurityMessage || in_array($channel, $this->inAppChannels(), true)) {
+        if (self::alwaysSent($notification::class) || in_array($channel, $this->inAppChannels(), true) || ! $this->anyTrainingAccount()) {
             return false;
         }
 
@@ -166,9 +186,13 @@ class TrainingMessages
         foreach (['__laravel_mailable', '__laravel_notification'] as $key) {
             $class = $event->data[$key] ?? null;
 
-            if (is_string($class) && is_a($class, SecurityMessage::class, true)) {
+            if (is_string($class) && self::alwaysSent($class)) {
                 return false;
             }
+        }
+
+        if (! $this->anyTrainingAccount()) {
+            return false;
         }
 
         $class = $event->data['__laravel_mailable'] ?? $event->data['__laravel_notification'] ?? 'mail';
@@ -300,6 +324,49 @@ class TrainingMessages
         return $training;
     }
 
+    public static function alwaysSent(string $class): bool
+    {
+        foreach (self::ALWAYS_SENT as $always) {
+            if (is_a($class, $always, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether this app holds any training account at all, asked at most once
+     * every 30 seconds per process. Most apps have none, so a message there
+     * never reaches the per-agency or per-recipient checks. Before the
+     * column exists the answer is no without a query.
+     */
+    public function anyTrainingAccount(): bool
+    {
+        $now = time();
+
+        if ($this->anyTraining !== null && $now - $this->anyTraining[1] < self::MEMO_SECONDS) {
+            return $this->anyTraining[0];
+        }
+
+        $any = $this->safely(function (): bool {
+            $model = TrainingAccounts::companyModel();
+
+            if (! class_exists($model)) {
+                return false;
+            }
+
+            $table = (new $model)->getTable();
+
+            return TrainingAccounts::tableHasColumn($table)
+                && DB::table($table)->whereNotNull(TrainingAccounts::COLUMN)->exists();
+        });
+
+        $this->anyTraining = [$any === true, $now];
+
+        return $any === true;
+    }
+
     /** @return list<string> */
     private function inAppChannels(): array
     {
@@ -312,6 +379,7 @@ class TrainingMessages
     {
         $this->pins = [];
         $this->memo = [];
+        $this->anyTraining = null;
     }
 
     /**

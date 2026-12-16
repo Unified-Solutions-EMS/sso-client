@@ -25,7 +25,7 @@ class CloneRunner
     private const CHUNK = 500;
 
     /** @var array<string, bool> */
-    private array $timestampColumns = [];
+    private array $columnPresence = [];
 
     /** @var array<string, ?string> mirror lookups, "table|key|value" => result */
     private array $mirrorLookups = [];
@@ -150,6 +150,10 @@ class CloneRunner
             }
 
             $query->whereIn($parent['column'], $parentIds);
+
+            if ($this->hasColumn($definition->table, $definition->protectedCompanyColumn())) {
+                $query->where($definition->protectedCompanyColumn(), $context->mainCompanyId);
+            }
         } else {
             return null;
         }
@@ -171,7 +175,7 @@ class CloneRunner
     {
         $attributes = [];
 
-        foreach ($definition->copiedColumns() as $column) {
+        foreach ([...$definition->copiedColumns(), ...array_keys($definition->sharedColumns())] as $column) {
             $attributes[$column] = $row[$column] ?? null;
         }
 
@@ -237,9 +241,11 @@ class CloneRunner
             $attributes[$column] = $value;
         }
 
-        $companyColumn = $definition->companyColumnName();
+        // Every copy belongs to the training account, a child table's too
+        // when it keeps a company column of its own.
+        $companyColumn = $definition->protectedCompanyColumn();
 
-        if ($companyColumn !== null) {
+        if ($definition->companyColumnName() !== null || $this->hasColumn($definition->table, $companyColumn)) {
             $attributes[$companyColumn] = $context->trainingCompanyId;
         }
 
@@ -287,6 +293,6 @@ class CloneRunner
 
     private function hasColumn(string $table, string $column): bool
     {
-        return $this->timestampColumns["{$table}.{$column}"] ??= Schema::hasColumn($table, $column);
+        return $this->columnPresence["{$table}.{$column}"] ??= Schema::hasColumn($table, $column);
     }
 }

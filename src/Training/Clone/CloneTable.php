@@ -25,6 +25,9 @@ final class CloneTable
     /** @var list<string> */
     private array $columns = [];
 
+    /** @var array<string, string> column => why the raw value is the same for every agency */
+    private array $shared = [];
+
     /** @var array<string, array{table: string, on_missing: string}> */
     private array $remaps = [];
 
@@ -61,6 +64,23 @@ final class CloneTable
             $this->claim($column);
             $this->columns[] = $column;
         }
+
+        return $this;
+    }
+
+    /**
+     * An id copied as it is because it points at something every agency
+     * shares (a platform code list, a state, a user), never at a row of the
+     * main agency's own. The shared test makes every raw `*_id` column say so.
+     */
+    public function shared(string $column, string $reason): self
+    {
+        if (trim($reason) === '') {
+            throw new InvalidArgumentException("Training clone: shared column [{$column}] of [{$this->table}] needs a reason.");
+        }
+
+        $this->claim($column);
+        $this->shared[$column] = trim($reason);
 
         return $this;
     }
@@ -179,6 +199,12 @@ final class CloneTable
         return $this->columns;
     }
 
+    /** @return array<string, string> column => reason */
+    public function sharedColumns(): array
+    {
+        return $this->shared;
+    }
+
     /** @return array<string, array{table: string, on_missing: string}> */
     public function remaps(): array
     {
@@ -203,9 +229,20 @@ final class CloneTable
         return $this->fixed;
     }
 
+    /** The column the main agency's rows are read by; null for a child table, read through its parent. */
     public function companyColumnName(): ?string
     {
         return $this->parent === null ? $this->companyColumn : null;
+    }
+
+    /**
+     * The company column, child tables included: never copied, remapped,
+     * transformed or set by a plan. Where the table has it, the copy always
+     * carries the training account's id.
+     */
+    public function protectedCompanyColumn(): string
+    {
+        return $this->companyColumn;
     }
 
     public function keyName(): string
@@ -239,6 +276,7 @@ final class CloneTable
     {
         return array_values(array_unique([
             ...$this->columns,
+            ...array_keys($this->shared),
             ...array_keys($this->remaps),
             ...array_keys($this->mirrorRemaps),
             ...array_keys($this->transforms),

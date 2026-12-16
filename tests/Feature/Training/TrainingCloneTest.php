@@ -72,6 +72,14 @@ class TrainingCloneTest extends TrainingTestCase
             $table->string('phone');
         });
 
+        // A child table that keeps a company column of its own.
+        Schema::create('station_notes', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('station_id');
+            $table->unsignedBigInteger('company_id');
+            $table->string('note');
+        });
+
         Schema::create('units', function (Blueprint $table): void {
             $table->id();
             $table->unsignedBigInteger('company_id');
@@ -124,6 +132,7 @@ class TrainingCloneTest extends TrainingTestCase
         $station = DB::table('stations')->insertGetId(['company_id' => $this->main, 'name' => 'Station 1', 'number' => '1', 'division_id' => $division, 'active' => true]);
         DB::table('stations')->insert(['company_id' => $this->main, 'name' => 'Closed station', 'number' => '9', 'active' => false]);
         DB::table('station_phones')->insert(['station_id' => $station, 'phone' => '555-0101']);
+        DB::table('station_notes')->insert(['station_id' => $station, 'company_id' => $this->main, 'note' => 'Bay door sticks']);
         DB::table('units')->insert(['company_id' => $this->main, 'name' => 'Medic 1', 'station_id' => $station, 'settings' => json_encode(['home_station_id' => $station, 'color' => 'red'])]);
         DB::table('units')->insert(['company_id' => $this->main, 'name' => 'Orphan unit', 'station_id' => 999999]);
         DB::table('templates')->insert(['uuid' => 'main-template-1', 'company_id' => $this->main, 'title' => 'Cardiac arrest']);
@@ -135,7 +144,7 @@ class TrainingCloneTest extends TrainingTestCase
     {
         $snapshot = [];
 
-        foreach (['divisions', 'stations', 'units', 'templates', 'incidents'] as $table) {
+        foreach (['divisions', 'stations', 'station_notes', 'units', 'templates', 'incidents'] as $table) {
             $snapshot[$table] = DB::table($table)->where('company_id', $this->main)->orderBy(DB::raw('1'))->get()->map(fn ($r): array => (array) $r)->all();
         }
 
@@ -179,6 +188,11 @@ class TrainingCloneTest extends TrainingTestCase
         $this->assertSame($before, $this->mainSnapshot(), 'The main agency is never written.');
         $this->assertSame(1, DB::table('stations')->where('company_id', $training)->count(), 'Filtered rows are not copied.');
         $this->assertSame(['555-0101'], DB::table('station_phones')->where('station_id', $station->id)->pluck('phone')->all());
+
+        $note = DB::table('station_notes')->where('station_id', $station->id)->first();
+        $this->assertSame('Bay door sticks', $note->note);
+        $this->assertSame($training, (int) $note->company_id, 'A child table\'s own company column carries the training account.');
+        $this->assertSame(1, DB::table('station_notes')->where('company_id', $this->main)->count());
 
         $unit = DB::table('units')->where('company_id', $training)->first();
         $this->assertSame('Medic 1', $unit->name);
@@ -347,5 +361,21 @@ class TrainingCloneTest extends TrainingTestCase
         $this->assertSame(0, DB::table('stations')->where('company_id', $training)->count());
         Http::assertSent(fn (HttpRequest $request): bool => str_ends_with($request->url(), '/training-clone-status')
             && $request['status'] === 'failed' && $request['reason'] === 'link_changed');
+    }
+
+    public function test_the_main_agency_is_identical_after_two_runs_and_a_new_row(): void
+    {
+        $this->bindCloner();
+        $this->fakeSso();
+        $this->seedMain();
+        $before = $this->mainSnapshot();
+
+        $this->postClone()->assertOk();
+        DB::table('stations')->insert(['company_id' => $this->main, 'name' => 'Station 2', 'number' => '2', 'active' => true]);
+        $before = $this->mainSnapshot();
+        $this->postClone()->assertOk();
+
+        $this->assertSame($before, $this->mainSnapshot());
+        $this->assertSame(0, DB::table('station_notes')->where('company_id', '!=', $this->main)->whereIn('station_id', DB::table('stations')->where('company_id', $this->main)->pluck('id'))->count(), 'No copy hangs off a main-agency row.');
     }
 }

@@ -57,7 +57,17 @@ and SSO 287 -> 227.
 
 One gate, `Training\TrainingMessages` (singleton). Sign-in, verification and two-step codes and password
 reset links always go: put `Unified\SsoClient\Contracts\SecurityMessage` on the Notification or Mailable
-class. Nothing else may carry it.
+class. Nothing else may carry it. Laravel's own `Illuminate\Auth\Notifications\ResetPassword` and
+`VerifyEmail`, and any class extending them, always go too (`TrainingMessages::ALWAYS_SENT`), on the
+notification path and the mail path (Patient-Portal sends both for patient accounts). CloudPCR's and
+Fire's `Livewire/Settings/UsersPanel.php` send their own `WelcomeUserNotification` (temporary password
+plus a reset link), not Laravel's `ResetPassword`, so it is stopped in a training session until the app
+decides to mark it `SecurityMessage`.
+
+**Most apps never reach the checks.** `anyTrainingAccount()` asks once per 30 seconds per process whether
+any company here has the link (no query at all before the column exists). With none, every message, job
+payload and email goes straight through: no per-agency lookup, no `company_user` join, no `lower(email)`
+recipient query.
 
 **Which agency a message comes from**, in order:
 
@@ -108,7 +118,7 @@ FCM/APNs/Expo/OneSignal anywhere; no app sends sign-in or two-step codes, SSO do
 |---|---|---|---|
 | CloudPCR | Staff text blast, `Livewire/NotificationComponent.php` (Twilio SDK, already behind `TrialCommsGate` at about line 112) | raw Twilio | add the training check to `TrialCommsGate::blocksCompany()` |
 | CloudPCR | Faxes, `Services/FaxageService.php`, `Services/DigitalForms/FormFaxSender.php` | raw HTTP; goes to facilities, not people | decide: a fax from training reaches a real hospital |
-| CloudPCR | Welcome email with temporary password, `Notifications/WelcomeUserNotification.php` | covered, so it is **stopped** in a training session | decide whether it is a `SecurityMessage` |
+| CloudPCR, Fire | Welcome email with temporary password and reset link, `Notifications/WelcomeUserNotification.php` from `Livewire/Settings/UsersPanel.php` | covered, so it is **stopped** in a training session (it is not Laravel's `ResetPassword`) | decide whether it is a `SecurityMessage` |
 | Crew-Scheduling | Every text, `Services/Sms/SmsClient.php` (Twilio SDK): blasts, shift assigned/removed, open-shift page, evening reminders (scheduled), swaps (mobile API, no session) | raw Twilio | one check in `SmsClient` on the context's `company_id` |
 | Crew-Scheduling | Bulk publish, `Listeners/NotifyUsersOfBulkPublishing.php` from `Jobs/PublishTemplateShifts.php` | the event carries only user ids | pass the company, or `forCompany()` in the job |
 | HR | Staff text blast, `Livewire/NotificationComponent.php` (Twilio SDK) | raw Twilio | `stops()` with the session company |
@@ -228,10 +238,15 @@ public function plan(): ClonePlan
 }
 ```
 
-- **Only named columns are copied.** The primary key and the company column never are (the plan refuses
-  them); the copy gets a new key (`key('uuid', fn () => (string) Str::uuid())` for a non-incrementing one)
+- **Only named columns are copied.** The primary key and the company column never are, on a child table
+  too: the plan refuses `columns`, `shared`, `remap`, `transform` or `set` on either. A child table that
+  keeps a company column of its own is read only where it holds the main agency's id, and its copies
+  always carry the training account's id. The copy gets a new key (`key('uuid', fn () => (string) Str::uuid())` for a non-incrementing one)
   and the training account's company id. `created_at` / `updated_at` are set to now when the table has
   them and the plan does not name them.
+- **No id is copied as it is by accident.** `columns()` is for plain values. An id goes through `remap`
+  / `remapMirrored`, or, when every agency shares what it points at (a platform code list, a state, a
+  user), `shared($column, $reason)`; a blank reason is refused. The shared test enforces it (below).
 - `remap($column, $table, $onMissing)`: an id of a row in a table copied **earlier in the plan**, swapped
   for its copy. `CloneTable::SKIP_ROW` (default) leaves the row out when there is no copy to point at;
   `CloneTable::NULL` writes null. A main agency's id is never copied across. A table pointing at itself
@@ -261,8 +276,10 @@ public function test_every_agency_table_is_decided_for_training_clones(): void
 ```
 
 It fails when a table with a company column (default `company_id`) is in neither list (listing every one,
-so a new table has to be decided on), when a copied table or column does not exist, and with no cloner
-bound. A not-copied table needs a reason: `skip()` refuses a blank one. Tested by
+so a new table has to be decided on), when a copied table or column does not exist, with no cloner
+bound, and when an id would be copied as it is: a raw (`columns` or `shared`) column with a foreign key
+(`Schema::getForeignKeys`) to a copied table or to any table with a company column, or any `columns()`
+column ending in `_id` not declared with `shared($column, $reason)`. A not-copied table needs a reason: `skip()` refuses a blank one. Tested by
 `tests/Feature/Training/TrainingClonePlanTest.php`.
 
 ## Tests

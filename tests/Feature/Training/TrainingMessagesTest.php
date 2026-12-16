@@ -4,13 +4,18 @@ declare(strict_types=1);
 
 namespace Unified\SsoClient\Tests\Feature\Training;
 
+use Illuminate\Auth\Notifications\ResetPassword;
+use Illuminate\Auth\Notifications\VerifyEmail;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
+use Illuminate\Mail\Events\MessageSending;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Schema;
+use Symfony\Component\Mime\Email;
+use Unified\SsoClient\Tests\Fixtures\Training\AppResetPassword;
 use Unified\SsoClient\Tests\Fixtures\Training\PasswordResetMail;
 use Unified\SsoClient\Tests\Fixtures\Training\SendsWeeklyReport;
 use Unified\SsoClient\Tests\Fixtures\Training\ShiftChangedNotification;
@@ -36,6 +41,14 @@ class TrainingMessagesTest extends TrainingTestCase
 
         $this->live = $this->agency(216, name: 'Advantage Care EMS');
         $this->training = $this->agency(350, trainingFor: 216, name: 'Advantage Care Training');
+    }
+
+    protected function tearDown(): void
+    {
+        ResetPassword::createUrlUsing(null);
+        VerifyEmail::createUrlUsing(null);
+
+        parent::tearDown();
     }
 
     protected function defineEnvironment($app): void
@@ -93,6 +106,15 @@ class TrainingMessagesTest extends TrainingTestCase
 
         $router->middleware('web')->post('/__code/{user}', function (string $user): string {
             NotifiableUser::query()->findOrFail($user)->notify(new SignInCodeNotification);
+
+            return 'ok';
+        });
+
+        $router->middleware('web')->post('/__reset/{user}', function (string $user): string {
+            $person = NotifiableUser::query()->findOrFail($user);
+            $person->notify(new ResetPassword('token'));
+            $person->notify(new AppResetPassword('token'));
+            $person->notify(new VerifyEmail);
 
             return 'ok';
         });
@@ -258,5 +280,65 @@ class TrainingMessagesTest extends TrainingTestCase
         $this->withSession(['selected_company_id' => $this->training])->post("/__notify/{$pat->id}")->assertOk();
 
         Notification::assertSentTo($pat, ShiftChangedNotification::class);
+    }
+
+    public function test_password_resets_and_email_verification_always_go(): void
+    {
+        ResetPassword::createUrlUsing(fn (): string => 'https://app.test/reset');
+        VerifyEmail::createUrlUsing(fn (): string => 'https://app.test/verify');
+        $trainee = $this->person('trainee@example.test');
+        $this->member($trainee->id, $this->training);
+
+        // Started from a training session.
+        $this->withSession(['selected_company_id' => $this->training])->post("/__reset/{$trainee->id}")->assertOk();
+        $this->assertCount(3, $this->sentSubjects());
+
+        // Sent outside a request to someone only in training.
+        $this->outsideARequest();
+        $trainee->notify(new ResetPassword('token'));
+        $trainee->notify(new VerifyEmail);
+        $this->assertCount(5, $this->sentSubjects());
+    }
+
+    public function test_the_mail_path_lets_laravels_security_notifications_through_on_its_own(): void
+    {
+        $messages = app(TrainingMessages::class);
+        $email = (new Email)->to('someone@example.test');
+
+        $messages->forCompany($this->training, function () use ($messages, $email): void {
+            foreach ([ResetPassword::class, AppResetPassword::class, VerifyEmail::class] as $class) {
+                $this->assertFalse($messages->shouldStopMail(new MessageSending($email, ['__laravel_notification' => $class])), $class);
+            }
+
+            $this->assertTrue($messages->shouldStopMail(new MessageSending($email, ['__laravel_notification' => ShiftChangedNotification::class])));
+            $this->assertTrue($messages->shouldStopMail(new MessageSending($email, ['__laravel_mailable' => WeeklyReportMail::class])));
+        });
+    }
+
+    public function test_an_app_with_no_training_account_skips_the_checks_entirely(): void
+    {
+        DB::table('companies')->update(['training_for_sso_company_id' => null]);
+        app(TrainingMessages::class)->flush();
+        $pat = $this->person();
+        $this->member($pat->id, $this->training);
+        $this->outsideARequest();
+
+        $queries = [];
+        DB::listen(function ($query) use (&$queries): void {
+            $queries[] = $query->sql;
+        });
+
+        Mail::to('pat@example.test')->send(new WeeklyReportMail);
+        Mail::to('pat@example.test')->send(new WeeklyReportMail);
+        $pat->notify(new ShiftChangedNotification);
+
+        $this->assertCount(3, $this->sentSubjects());
+        // Data queries only: the column check is a schema lookup cached for the process.
+        $dataQueries = array_values(array_filter($queries, fn (string $sql): bool => ! str_contains($sql, 'pragma_table_xinfo')
+            && ! str_contains($sql, 'sqlite_master')
+            && ! str_starts_with(strtolower($sql), 'insert into "notifications"')));
+        $this->assertCount(1, $dataQueries, 'One memoized "any training account?" check, then nothing: '.implode(' | ', $dataQueries));
+        $this->assertStringNotContainsString('lower(email)', implode(' ', $queries));
+        $this->assertStringNotContainsString('company_user', implode(' ', $queries));
     }
 }

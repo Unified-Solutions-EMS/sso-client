@@ -113,3 +113,7 @@ Read when your task touches: `src/Metrics/**`, `src/Sentry/**`, `TagSentryContex
     `TWILIO_ACCOUNT_SID` / `TWILIO_AUTH_TOKEN`, `MAIL_FROM_ADDRESS`, then `MAIL_MAILER=twilio-comms`; send one test
     mail; remove `MAIL_HOST` / `MAIL_PORT` / `MAIL_USERNAME` / `MAIL_PASSWORD`. Deploy the package before flipping
     `MAIL_MAILER` or every send fails with "Unsupported mail transport". Tests: `tests/Feature/Mail/TwilioCommsTransportTest.php`.
+- **Training accounts stop email (DEV-415).** Every email through Laravel's mailer (the `twilio-comms`
+  transport included) and every notification on a channel other than `database` / `broadcast` goes through
+  `Training\TrainingMessages`: stopped when it comes from a training account, sent when the agency cannot be
+  told. Sign-in and security mail carries `Contracts\SecurityMessage`. Detail: `training-accounts.md`.

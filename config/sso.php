@@ -513,6 +513,28 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Training accounts (DEV-415)
+    |--------------------------------------------------------------------------
+    |
+    | company_model    the local company model (companies.training_for_sso_company_id)
+    | user_model       the local user model, to match email recipients to people
+    | in_app_channels  notification channels that stay inside the app and are
+    |                  never stopped (the bell, live screen updates). Every other
+    |                  channel (mail, texts, push) is stopped for a training account.
+    | cloner           the app's Training\Contracts\TrainingCloner class, or null
+    |                  (then training.clone answers not_supported). Binding the
+    |                  contract in AppServiceProvider works too.
+    |
+    */
+    'training' => [
+        'company_model' => 'App\\Models\\Company',
+        'user_model' => 'App\\Models\\User',
+        'in_app_channels' => ['database', 'broadcast'],
+        'cloner' => null,
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Routes
     |--------------------------------------------------------------------------
     |

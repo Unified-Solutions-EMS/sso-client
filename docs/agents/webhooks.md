@@ -12,7 +12,7 @@ Read when your task touches: `src/Http/SsoWebhookController.php`, any webhook ev
   in the controller, no CSRF/auth middleware. Handles `user.created/updated/deleted`,
   `company.updated/activated`, `user.company_role_changed`, `user.app_role_changed`, `user.staff_role_changed`,
   `user.impersonation.started/ended`, `user.logged_out`, `trial.seed_data`, `trial.purge_data`,
-  `cad.migrate_data` (corrected 2026-11-30: names checked against the `match` in
+  `cad.migrate_data`, `training.clone` (corrected 2026-11-30: names checked against the `match` in
   `src/Http/SsoWebhookController.php`; this list used to say `user.role.changed`, `user.app_role.changed`,
   `user.staff_role.changed` and `impersonation.started/ended`, which the controller does not handle). Unknown events ack `{"status":"ok","action":"ignored"}` with a 200 rather than 500,
   so SSO can ship new events before any app handles them (pinned by `SsoWebhookUnknownEventTest`; the
@@ -21,6 +21,11 @@ Read when your task touches: `src/Http/SsoWebhookController.php`, any webhook ev
   **`user.created` / `user.updated` also carry the person's phone and text choices** (DEV-122):
   `upsertUser()` writes `phone_number`, `phone_verified_at` and `text_preferences` when the payload has the
   key and the app's `users` table has the column. See "Text message choices" in `auth-and-user-sync.md`.
+  **Training accounts (DEV-415).** `company.updated` and `user.created` / `user.updated` (each company in
+  the list) write SSO's `training_for_company_id` onto `companies.training_for_sso_company_id`: a missing key
+  leaves it alone, an explicit null clears it. **`training.clone`** copies a main agency's setup into its
+  training account by the app's allow list after SSO confirms the link (fail closed); `not_supported` when
+  the app binds no cloner. Payload, answers and the two SSO endpoints it relies on: `training-accounts.md`.
   **`device.revoked`** `{company:{id}, user:{id}, device:{id}}` ends the named user's sessions in this
   app: on the database session driver it deletes that user's `sessions` rows (which carry the OAuth
   tokens), and on every driver it queues a `force_logout` session action so a request already past the

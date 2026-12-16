@@ -17,6 +17,10 @@ use Unified\SsoClient\Models\SsoSessionAction;
 use Unified\SsoClient\Release\ReleaseChannel;
 use Unified\SsoClient\Security\SecurityEvents;
 use Unified\SsoClient\Texts\SyncedUserColumns;
+use Unified\SsoClient\Training\Jobs\CloneTrainingAccount;
+use Unified\SsoClient\Training\TrainingAccounts;
+use Unified\SsoClient\Training\TrainingCloners;
+use Unified\SsoClient\Training\TrainingLinkVerifier;
 use Unified\SsoClient\Trial\AppTrialJobs;
 use Unified\SsoClient\Trial\Jobs\PurgeTrialThenCleanMirrors;
 use Unified\SsoClient\Trial\Jobs\SeedTrialAfterMasterDataSync;
@@ -77,6 +81,7 @@ class SsoWebhookController extends Controller
                 'trial.seed_data' => $this->handleTrialSeedData($request),
                 'trial.purge_data' => $this->handleTrialPurgeData($request),
                 'cad.migrate_data' => $this->handleCadMigrateData($request),
+                'training.clone' => $this->handleTrainingClone($request),
                 'qualification.created',
                 'qualification.updated',
                 'qualification.deleted',
@@ -250,6 +255,10 @@ class SsoWebhookController extends Controller
             ) {
                 $updates[ReleaseChannel::COLUMN] = $releaseChannel;
             }
+
+            // Training accounts (DEV-415): a missing key leaves the link
+            // alone, an explicit null clears it.
+            $updates += TrainingAccounts::updatesFor($company, $companyData);
 
             if ($updates !== []) {
                 $company->forceFill($updates)->save();
@@ -649,6 +658,112 @@ class SsoWebhookController extends Controller
         }
 
         return ['status' => 'ok', 'action' => 'cad.migrate_data'];
+    }
+
+    /**
+     * Copy the main agency's setup into its training account (DEV-415). The
+     * contract SSO and the apps build against is in docs/agents/webhooks.md
+     * ("Training clone"). Nothing is read or written before SSO confirms the
+     * link; the main agency is only ever read.
+     *
+     * @return array<string, mixed>
+     */
+    protected function handleTrainingClone(Request $request): array
+    {
+        $trainingData = (array) $request->input('company', []);
+        $trainingSsoId = $trainingData['id'] ?? null;
+        $mainSsoId = $request->input('main_company.id');
+
+        if (! $this->isSsoId($trainingSsoId) || ! $this->isSsoId($mainSsoId)) {
+            return $this->trainingCloneRefused('invalid_payload');
+        }
+
+        $trainingSsoId = (string) $trainingSsoId;
+        $mainSsoId = (string) $mainSsoId;
+
+        if ($trainingSsoId === $mainSsoId) {
+            return $this->trainingCloneRefused('same_company');
+        }
+
+        if (TrainingCloners::resolve() === null) {
+            return ['status' => 'ok', 'action' => 'training.clone', 'clone_status' => 'not_supported'];
+        }
+
+        $verification = app(TrainingLinkVerifier::class)->verify($trainingSsoId, $mainSsoId);
+
+        if ($verification !== TrainingLinkVerifier::CONFIRMED) {
+            Log::warning('SSO webhook: training.clone blocked, SSO did not confirm the training link', [
+                'sso_company_id' => $trainingSsoId,
+                'main_sso_company_id' => $mainSsoId,
+                'reason' => $verification,
+            ]);
+
+            app(SecurityEvents::class)->warning('training.clone_blocked', [
+                'sso_company_id' => $trainingSsoId,
+                'main_sso_company_id' => $mainSsoId,
+                'reason' => $verification,
+            ]);
+
+            return $this->trainingCloneRefused($verification);
+        }
+
+        $main = $this->findCompanyBySsoId($mainSsoId, null);
+
+        if (! $main) {
+            return ['status' => 'ok', 'action' => 'training.clone', 'clone_status' => 'skipped', 'reason' => 'main_company_not_found'];
+        }
+
+        if (TrainingAccounts::isTraining($main)) {
+            return $this->trainingCloneRefused('main_is_training_account');
+        }
+
+        if (! TrainingAccounts::tableHasColumn($main->getTable())) {
+            return $this->trainingCloneRefused('not_migrated');
+        }
+
+        $training = $this->findCompanyBySsoId($trainingSsoId, null)
+            ?? $this->createCompanyFromWebhook($trainingData);
+
+        if (! $training) {
+            return $this->trainingCloneRefused('training_company_not_found');
+        }
+
+        if ((string) $training->getKey() === (string) $main->getKey()) {
+            return $this->trainingCloneRefused('same_company');
+        }
+
+        // SSO just confirmed the link, so store it now: an app that never
+        // got the company event (linked before this release) has it too.
+        $training->forceFill([TrainingAccounts::COLUMN => $mainSsoId])->save();
+
+        $ssoIdMap = $request->input('sso_id_map');
+        $masterData = $request->input('master_data');
+        $cloneId = $request->input('clone_id');
+
+        ReleaseChannel::onAgencyChannel(CloneTrainingAccount::dispatch(
+            $training->getKey(),
+            $main->getKey(),
+            $trainingSsoId,
+            $mainSsoId,
+            is_scalar($cloneId) ? (string) $cloneId : null,
+            is_array($ssoIdMap) ? $ssoIdMap : [],
+            is_array($masterData) ? $masterData : null,
+        ), $training);
+
+        return ['status' => 'ok', 'action' => 'training.clone', 'clone_status' => 'pending', 'clone_repeatable' => true];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    protected function trainingCloneRefused(string $reason): array
+    {
+        return ['status' => 'refused', 'action' => 'training.clone', 'clone_status' => 'refused', 'reason' => $reason];
+    }
+
+    protected function isSsoId(mixed $value): bool
+    {
+        return is_int($value) || (is_string($value) && ctype_digit($value));
     }
 
     /**
@@ -1138,6 +1253,14 @@ class SsoWebhookController extends Controller
                 }
 
                 $rolesByCompanyId[$company->id] = $companyData['roles'] ?? ['User'];
+
+                // Every company block SSO sends carries the training link,
+                // so a link made before this app's first company event lands
+                // with the next user change too.
+                $trainingLink = TrainingAccounts::updatesFor($company, $companyData);
+                if ($trainingLink !== []) {
+                    $company->forceFill($trainingLink)->save();
+                }
             }
         }
 
@@ -1414,6 +1537,7 @@ class SsoWebhookController extends Controller
     {
         self::$companyColumns = [];
         SyncedUserColumns::flushSchemaCache();
+        TrainingAccounts::flushSchemaCache();
     }
 
     protected function getCompanyModelClass(): string

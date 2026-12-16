@@ -170,6 +170,10 @@ class SsoServiceProvider extends ServiceProvider
         $this->app->singleton(Metrics::class);
         $this->app->singleton(AiUsage::class);
         $this->app->singleton(SecurityEvents::class);
+
+        // Training accounts (DEV-415): one gate for every message, holding
+        // the agency pinned by a running job or command.
+        $this->app->singleton(Training\TrainingMessages::class);
         $this->app->scoped(SentryContext::class);
 
         // Assistant tools: the app binds the contract itself or names the
@@ -308,6 +312,10 @@ class SsoServiceProvider extends ServiceProvider
 
         $this->registerSentryContext();
 
+        // Training accounts never text, email or notify people; sign-in and
+        // security codes excepted (Contracts\SecurityMessage).
+        Training\TrainingMessageHooks::register($this->app->make('events'));
+
         $this->callAfterResolving(Schedule::class, function (Schedule $schedule): void {
             $this->scheduleMasterDataResync($schedule);
             $this->scheduleHealthHeartbeat($schedule);
@@ -329,6 +337,7 @@ class SsoServiceProvider extends ServiceProvider
 
         $this->loadViewComponentsAs('unified', [
             Assistant\View\Components\Assistant::class,
+            Training\View\Components\TrainingBanner::class,
         ]);
 
         $router = $this->app->make('router');

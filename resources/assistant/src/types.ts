@@ -226,6 +226,16 @@ export interface Message {
     tone?: 'error' | 'info' | null;
     /** Local only: the offer's two buttons under this reply, until one is pressed or the person writes again. */
     offer?: Offer | null;
+    /** Local only: table changes made on this page by this reply (DEV-410), each with its own Undo. Never stored by SSO. */
+    tableChanges?: TableChange[] | null;
+}
+
+/** A table on the page the Assistant changed, as the drawer shows it (DEV-410). */
+export interface TableChange {
+    id: string;
+    table: string;
+    summary: string;
+    undone: boolean;
 }
 
 /**
@@ -263,6 +273,11 @@ export interface TurnResponse {
     conversation_id?: number | string | null;
     /** A different question while our team has the conversation: the person picks where it goes. */
     offer?: Offer | null;
+    /**
+     * Changes to a table on the page (DEV-410): the widget applies each through
+     * the page's registration and offers Undo locally. Missing from an older SSO.
+     */
+    table_commands?: unknown;
 }
 
 export interface Conversation {

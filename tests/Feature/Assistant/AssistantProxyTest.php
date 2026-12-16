@@ -603,4 +603,61 @@ class AssistantProxyTest extends AssistantTestCase
 
         Http::assertSentCount(1);
     }
+
+    public function test_message_forwards_the_page_tables_and_nothing_else_from_them(): void
+    {
+        $this->fakeSso();
+        $this->signedInMember();
+
+        $this->postJson('/assistant/messages', [
+            'message' => 'sort by date',
+            'page' => [
+                'url' => 'https://app.test/runs',
+                'title' => 'Runs',
+                'tables' => [[
+                    'id' => 'runs',
+                    'title' => 'Runs',
+                    'rows' => [['patient' => 'Jane Doe']],
+                    'columns' => [
+                        ['dataField' => 'date', 'caption' => 'Date', 'dataType' => 'date', 'sortOrder' => 'desc', 'sortIndex' => 0, 'values' => ['2026-12-01']],
+                        ['dataField' => 'status', 'caption' => 'Status', 'groupIndex' => 0],
+                    ],
+                    'filtered' => true,
+                    'filtered_fields' => ['status'],
+                    'filterValue' => ['status', '=', 'Open'],
+                    'searching' => false,
+                    'totals' => [['dataField' => 'status', 'summaryType' => 'count']],
+                ]],
+            ],
+            'sso_user_id' => 999,
+        ])->assertOk();
+
+        Http::assertSent(function (ClientRequest $request): bool {
+            $table = $request->data()['page']['tables'][0] ?? [];
+
+            return $request->url() === 'https://sso.test/api/internal/assistant/turn'
+                && $request->data()['sso_user_id'] === 7
+                && $table['id'] === 'runs'
+                && $table['columns'][0] === ['dataField' => 'date', 'caption' => 'Date', 'dataType' => 'date', 'sortOrder' => 'desc', 'sortIndex' => 0]
+                && $table['columns'][1]['groupIndex'] === 0
+                && $table['filtered_fields'] === ['status']
+                && ! array_key_exists('rows', $table)
+                && ! array_key_exists('filterValue', $table)
+                && ! array_key_exists('values', $table['columns'][0]);
+        });
+    }
+
+    public function test_message_refuses_page_tables_past_the_limits(): void
+    {
+        $this->fakeSso();
+        $this->signedInMember();
+        $table = fn (string $id): array => ['id' => $id, 'columns' => [['dataField' => 'a']]];
+
+        $this->postJson('/assistant/messages', ['message' => 'x', 'page' => ['tables' => array_map($table, ['a', 'b', 'c', 'd', 'e', 'f'])]])->assertUnprocessable();
+        $this->postJson('/assistant/messages', ['message' => 'x', 'page' => ['tables' => [['id' => 'a', 'columns' => array_fill(0, 61, ['dataField' => 'a'])]]]])->assertUnprocessable();
+        $this->postJson('/assistant/messages', ['message' => 'x', 'page' => ['tables' => [['id' => 'a', 'columns' => [['dataField' => 'a b; drop']]]]]])->assertUnprocessable();
+        $this->postJson('/assistant/messages', ['message' => 'x', 'page' => ['tables' => [['id' => 'a', 'columns' => [['dataField' => 'a', 'caption' => str_repeat('x', 129)]]]]]])->assertUnprocessable();
+
+        Http::assertNothingSent();
+    }
 }

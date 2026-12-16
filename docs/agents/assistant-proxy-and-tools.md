@@ -27,7 +27,14 @@ Read when your task touches: `src/Assistant/**`, `AssistantToolProvider`, `Assis
      (`sso.app_slug`) and `impersonating` (`session()->has('impersonator_id')`). **Identity never comes
      from the request body**; anything the body says about those keys is dropped. Bootstrap forwards the
      optional `conversation` query parameter (integer, 422 otherwise) and a turn passes `conversation_id`
-     through; both are thread selectors, not identity. A turn also passes `attachments` (up to 10 integer file
+     through; both are thread selectors, not identity. A turn may also carry `page.tables` (DEV-410): the
+     tables the page registered, columns and view flags only. The proxy validates it as untrusted page input
+     (`AssistantProxyController::pageTableRules()`: at most 5 tables, 60 columns, 60 filtered fields and 20
+     totals each; ids, titles, captions and dataFields capped at 64 / 120 / 128 / 128 characters, dataFields
+     limited to field-path characters, dataType / sortOrder / fixedPosition / summaryType from fixed lists)
+     and forwards only those keys (anything else the browser adds, such as rows, values or a filter
+     expression, is dropped). Over the limits is a 422. An older widget sends no tables and an older proxy
+     drops them, so SSO simply does not offer `change_table`. A turn also passes `attachments` (up to 10 integer file
      ids); `POST escalate` forwards `conversation_id`, `question` (≤2000), `message` (≤20000) and
      `attachments` (up to 10 file ids), `GET updates` forwards
      `conversation` (required) and `after`, nothing else from the browser. An upload forwards `setup_app` and the page as the

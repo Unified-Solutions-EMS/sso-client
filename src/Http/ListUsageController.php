@@ -13,20 +13,20 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Throwable;
-use Unified\SsoClient\Contracts\ListUsageDetails;
+use Unified\SsoClient\Contracts\ListUsageProvider;
 use Unified\SsoClient\MasterData\CatalogMirror;
 use Unified\SsoClient\MasterData\LocalTenantResolver;
 use Unified\SsoClient\MasterData\MasterDataRegistry;
 
 /**
- * "Used by" on SSO's vehicle and location pages (DEV-451): does this app
- * hold these SSO vehicles or locations for one SSO company?
+ * "Used by" on SSO's vehicle and location pages (DEV-451): does anything in
+ * this app point at these SSO vehicles or locations for one SSO company?
  *
- * Answered from the mirror with no app code: a row counts when it is linked
- * to one of the asked SSO ids, turned on, and (where the table soft-deletes)
- * not deleted. `keeps_list: false` means this app does not mirror the list,
- * which SSO reads as "not applicable", never as "not using it". An app may
- * bind ListUsageDetails to add a short counts-only line per row.
+ * The mirrors copy every row, so holding a copy says nothing. The app's bound
+ * ListUsageProvider answers from its own records; this class resolves the
+ * company and the local row ids, and cleans the lines. `keeps_list: false`
+ * (not mirrored here) means "not applicable". `answers: false` (mirrored, but
+ * no provider for it) means this app cannot say, never "not using it".
  *
  * No session user here, so no tenant scope applies: the local company is
  * resolved from the request's sso_company_id (the authoritative source, the
@@ -60,11 +60,12 @@ class ListUsageController extends Controller
             'app_slug' => (string) config('sso.app_slug', ''),
             'entity' => $entity,
             'keeps_list' => $registry->enabled($entity),
+            'answers' => app()->bound(ListUsageProvider::class),
             'provisioned' => $localCompanyId !== null,
             'used' => [],
         ];
 
-        if (! $answer['keeps_list'] || $localCompanyId === null) {
+        if (! $answer['keeps_list'] || ! $answer['answers'] || $localCompanyId === null) {
             return response()->json($answer);
         }
 
@@ -72,28 +73,45 @@ class ListUsageController extends Controller
         assert($mirror instanceof CatalogMirror);
 
         if (! $mirror->isInstalled()) {
-            return response()->json([
-                'app_slug' => $answer['app_slug'],
-                'entity' => $entity,
-                'error' => 'This list is switched on here but not set up yet.',
-            ], 503);
+            return $this->cannotAnswer($answer, 'This list is switched on here but not set up yet.');
         }
 
-        $localIds = $this->held($mirror, $localCompanyId, $ssoIds);
-        $details = $this->details($entity, $localCompanyId, $localIds);
+        try {
+            $lines = app(ListUsageProvider::class)->usage($entity, $localCompanyId, $this->localIds($mirror, $localCompanyId, $ssoIds));
+        } catch (Throwable $e) {
+            Log::warning('List usage: the app could not count', ['entity' => $entity, 'exception' => $e::class]);
 
-        foreach (array_keys($localIds) as $ssoId) {
-            $answer['used'][] = ['id' => $ssoId, 'detail' => $details[$ssoId] ?? null];
+            return $this->cannotAnswer($answer, 'This app could not count what uses the list.');
+        }
+
+        if ($lines === null) {
+            return response()->json(['answers' => false] + $answer);
+        }
+
+        foreach ($ssoIds as $ssoId) {
+            $line = trim((string) preg_replace('/\s+/u', ' ', $lines[$ssoId] ?? ''));
+
+            if ($line !== '') {
+                $answer['used'][] = ['id' => $ssoId, 'detail' => Str::limit($line, self::MAX_DETAIL_LENGTH - 3, '...')];
+            }
         }
 
         return response()->json($answer);
     }
 
     /**
+     * @param  array{app_slug: string, entity: string}  $answer
+     */
+    private function cannotAnswer(array $answer, string $error): JsonResponse
+    {
+        return response()->json(['app_slug' => $answer['app_slug'], 'entity' => $answer['entity'], 'error' => $error], 503);
+    }
+
+    /**
      * @param  list<int>  $ssoIds
      * @return array<int, int> local row id keyed by SSO id, in SSO id order
      */
-    private function held(CatalogMirror $mirror, int $localCompanyId, array $ssoIds): array
+    private function localIds(CatalogMirror $mirror, int $localCompanyId, array $ssoIds): array
     {
         $table = $mirror->table();
         $ssoColumn = $mirror->ssoIdColumn();
@@ -101,50 +119,16 @@ class ListUsageController extends Controller
         $rows = DB::table($table)
             ->where('company_id', $localCompanyId)
             ->whereIn($ssoColumn, $ssoIds)
-            ->where($mirror->activeColumn(), true)
             ->when(Schema::hasColumn($table, 'deleted_at'), fn ($query) => $query->whereNull('deleted_at'))
             ->orderBy('id')
             ->get(['id', $ssoColumn]);
 
-        $held = [];
+        $localIds = [];
         foreach ($rows as $row) {
-            $held[(int) $row->{$ssoColumn}] ??= (int) $row->id;
+            $localIds[(int) $row->{$ssoColumn}] ??= (int) $row->id;
         }
-        ksort($held);
+        ksort($localIds);
 
-        return $held;
-    }
-
-    /**
-     * @param  array<int, int>  $localIds
-     * @return array<int, string>
-     */
-    private function details(string $entity, int $localCompanyId, array $localIds): array
-    {
-        if ($localIds === [] || ! app()->bound(ListUsageDetails::class)) {
-            return [];
-        }
-
-        try {
-            $lines = app(ListUsageDetails::class)->details($entity, $localCompanyId, $localIds);
-        } catch (Throwable $e) {
-            Log::warning('List usage: the app could not add its details', ['entity' => $entity, 'exception' => $e::class]);
-
-            return [];
-        }
-
-        $clean = [];
-        foreach ($lines as $ssoId => $line) {
-            if (! isset($localIds[$ssoId]) || ! is_string($line)) {
-                continue;
-            }
-
-            $line = trim((string) preg_replace('/\s+/u', ' ', $line));
-            if ($line !== '') {
-                $clean[(int) $ssoId] = Str::limit($line, self::MAX_DETAIL_LENGTH - 3, '...');
-            }
-        }
-
-        return $clean;
+        return $localIds;
     }
 }

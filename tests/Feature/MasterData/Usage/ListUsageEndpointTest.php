@@ -2,10 +2,11 @@
 
 namespace Unified\SsoClient\Tests\Feature\MasterData\Usage;
 
+use Closure;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
 use RuntimeException;
-use Unified\SsoClient\Contracts\ListUsageDetails;
+use Unified\SsoClient\Contracts\ListUsageProvider;
 use Unified\SsoClient\Tests\Feature\MasterData\Vehicles\VehiclesTestCase;
 
 /**
@@ -33,73 +34,102 @@ class ListUsageEndpointTest extends VehiclesTestCase
         ]);
     }
 
+    /**
+     * @param  Closure(string, int, array<int, int>): (array<int, string>|null)  $usage
+     */
+    private function provide(Closure $usage): void
+    {
+        $this->app->instance(ListUsageProvider::class, new class($usage) implements ListUsageProvider
+        {
+            public function __construct(private readonly Closure $usage) {}
+
+            public function usage(string $entity, int $localCompanyId, array $localIds): ?array
+            {
+                return ($this->usage)($entity, $localCompanyId, $localIds);
+            }
+        });
+    }
+
+    private function provideEverythingAsUsed(): void
+    {
+        $this->provide(fn (string $entity, int $companyId, array $localIds): array => array_map(fn (): string => '1 unit', $localIds));
+    }
+
     public function test_the_route_requires_the_core_api_key(): void
     {
         $this->postJson('/api/internal/master-data/usage', ['sso_company_id' => 10, 'entity' => 'vehicles', 'ids' => [1]])->assertUnauthorized();
         $this->ask(10, 'vehicles', [1], 'wrong')->assertUnauthorized();
     }
 
-    public function test_it_names_the_linked_turned_on_vehicles_it_holds(): void
+    public function test_a_copy_nothing_points_at_is_not_use(): void
     {
         $company = $this->company(10);
         $this->localVehicle($company, 'Medic 1', ['sso_vehicle_id' => 501, 'is_active' => true]);
-        $this->localVehicle($company, 'Medic 2', ['sso_vehicle_id' => 502, 'is_active' => false]);
-        $this->localVehicle($company, 'Medic 3', ['is_active' => true]);
+        $this->localVehicle($company, 'Medic 2', ['sso_vehicle_id' => 502, 'is_active' => true]);
+        $this->provide(fn (): array => [501 => '2 units']);
 
-        $this->ask(10, 'vehicles', [501, 502, 503])
+        $this->ask(10, 'vehicles', [501, 502])
             ->assertOk()
             ->assertExactJson([
                 'app_slug' => 'crew-scheduling',
                 'entity' => 'vehicles',
                 'keeps_list' => true,
+                'answers' => true,
                 'provisioned' => true,
-                'used' => [['id' => 501, 'detail' => null]],
+                'used' => [['id' => 501, 'detail' => '2 units']],
             ]);
     }
 
-    public function test_a_vehicle_it_does_not_hold_is_an_empty_list(): void
+    public function test_the_app_is_given_its_own_row_ids_turned_off_ones_included(): void
     {
-        $this->company(10);
+        $company = $this->company(10);
+        $on = $this->localVehicle($company, 'Medic 1', ['sso_vehicle_id' => 501, 'is_active' => true]);
+        $off = $this->localVehicle($company, 'Medic 2', ['sso_vehicle_id' => 502, 'is_active' => false]);
+        $this->localVehicle($company, 'Medic 3', ['is_active' => true]);
+        $seen = null;
+        $this->provide(function (string $entity, int $companyId, array $localIds) use (&$seen): array {
+            $seen = [$entity, $companyId, $localIds];
 
-        $this->ask(10, 'vehicles', [501])
-            ->assertOk()
-            ->assertJson(['keeps_list' => true, 'provisioned' => true, 'used' => []]);
+            return [];
+        });
+
+        $this->ask(10, 'vehicles', [501, 502, 503])->assertOk()->assertJson(['answers' => true, 'used' => []]);
+
+        $this->assertSame(['vehicles', $company, [501 => $on, 502 => $off]], $seen);
     }
 
     public function test_it_answers_for_locations_too(): void
     {
         $company = $this->company(10);
-        DB::table('locations')->insert([
-            ['company_id' => $company, 'name' => 'Station 1', 'sso_location_id' => 71, 'is_active' => true],
-            ['company_id' => $company, 'name' => 'Station 2', 'sso_location_id' => 72, 'is_active' => false],
-        ]);
+        DB::table('locations')->insert(['company_id' => $company, 'name' => 'Station 1', 'sso_location_id' => 71, 'is_active' => true]);
+        $this->provideEverythingAsUsed();
 
-        $this->ask(10, 'locations', [71, 72])
+        $this->ask(10, 'locations', [71])
             ->assertOk()
-            ->assertJson(['entity' => 'locations', 'keeps_list' => true, 'used' => [['id' => 71, 'detail' => null]]])
-            ->assertJsonCount(1, 'used');
+            ->assertJson(['entity' => 'locations', 'keeps_list' => true, 'used' => [['id' => 71, 'detail' => '1 unit']]]);
     }
 
-    public function test_another_companys_rows_never_count(): void
+    public function test_another_companys_rows_never_reach_the_app(): void
     {
         $this->company(10);
         $other = $this->company(20, 'Other');
         $this->localVehicle($other, 'Medic 1', ['sso_vehicle_id' => 501, 'is_active' => true]);
         DB::table('locations')->insert(['company_id' => $other, 'name' => 'Station 1', 'sso_location_id' => 71, 'is_active' => true]);
+        $this->provideEverythingAsUsed();
 
-        $this->ask(10, 'vehicles', [501])->assertOk()->assertJson(['provisioned' => true, 'used' => []]);
-        $this->ask(10, 'locations', [71])->assertOk()->assertJson(['provisioned' => true, 'used' => []]);
+        $this->ask(10, 'vehicles', [501])->assertOk()->assertJson(['provisioned' => true])->assertJsonCount(0, 'used');
+        $this->ask(10, 'locations', [71])->assertOk()->assertJson(['provisioned' => true])->assertJsonCount(0, 'used');
         $this->ask(20, 'vehicles', [501])->assertOk()->assertJson(['used' => [['id' => 501]]]);
     }
 
     public function test_a_company_this_app_does_not_have_is_a_normal_answer(): void
     {
-        $other = $this->company(20, 'Other');
-        $this->localVehicle($other, 'Medic 1', ['sso_vehicle_id' => 501, 'is_active' => true]);
+        $this->provideEverythingAsUsed();
 
         $this->ask(77, 'vehicles', [501])
             ->assertOk()
-            ->assertJson(['keeps_list' => true, 'provisioned' => false, 'used' => []]);
+            ->assertJson(['keeps_list' => true, 'provisioned' => false])
+            ->assertJsonCount(0, 'used');
     }
 
     public function test_an_app_that_does_not_keep_the_list_says_so(): void
@@ -107,16 +137,44 @@ class ListUsageEndpointTest extends VehiclesTestCase
         config(['sso.master_data.vehicles' => false]);
         $company = $this->company(10);
         $this->localVehicle($company, 'Medic 1', ['sso_vehicle_id' => 501, 'is_active' => true]);
+        $this->provideEverythingAsUsed();
 
-        $this->ask(10, 'vehicles', [501])
-            ->assertOk()
-            ->assertExactJson([
-                'app_slug' => 'crew-scheduling',
-                'entity' => 'vehicles',
-                'keeps_list' => false,
-                'provisioned' => true,
-                'used' => [],
-            ]);
+        $this->ask(10, 'vehicles', [501])->assertOk()->assertJson(['keeps_list' => false])->assertJsonCount(0, 'used');
+    }
+
+    public function test_an_app_that_cannot_tell_says_so(): void
+    {
+        $company = $this->company(10);
+        $this->localVehicle($company, 'Medic 1', ['sso_vehicle_id' => 501, 'is_active' => true]);
+
+        $this->ask(10, 'vehicles', [501])->assertOk()->assertJson(['keeps_list' => true, 'answers' => false])->assertJsonCount(0, 'used');
+
+        $this->provide(fn (): ?array => null);
+
+        $this->ask(10, 'vehicles', [501])->assertOk()->assertJson(['keeps_list' => true, 'answers' => false])->assertJsonCount(0, 'used');
+    }
+
+    public function test_a_failure_to_count_is_never_a_no(): void
+    {
+        $company = $this->company(10);
+        $this->localVehicle($company, 'Medic 1', ['sso_vehicle_id' => 501, 'is_active' => true]);
+        $this->provide(fn (): array => throw new RuntimeException('boom'));
+
+        $this->ask(10, 'vehicles', [501])->assertStatus(503)->assertJsonMissingPath('used')->assertDontSee('boom');
+    }
+
+    public function test_lines_are_trimmed_and_cut_and_rows_not_asked_about_are_dropped(): void
+    {
+        $company = $this->company(10);
+        $this->localVehicle($company, 'Medic 1', ['sso_vehicle_id' => 501, 'is_active' => true]);
+        $this->localVehicle($company, 'Medic 2', ['sso_vehicle_id' => 502, 'is_active' => true]);
+        $this->localVehicle($company, 'Medic 3', ['sso_vehicle_id' => 503, 'is_active' => true]);
+        $this->provide(fn (): array => [501 => "  12 service   requests\n", 502 => str_repeat('x', 300), 503 => ' ', 999 => 'not asked']);
+
+        $response = $this->ask(10, 'vehicles', [501, 502, 503])->assertOk()->assertJsonCount(2, 'used');
+
+        $this->assertSame(['id' => 501, 'detail' => '12 service requests'], $response->json('used.0'));
+        $this->assertSame(120, mb_strlen((string) $response->json('used.1.detail')));
     }
 
     public function test_a_malformed_request_is_refused(): void
@@ -128,51 +186,5 @@ class ListUsageEndpointTest extends VehiclesTestCase
         $this->ask(10, 'vehicles', ['abc'])->assertStatus(422);
         $this->ask(10, 'vehicles', range(1, 501))->assertStatus(422);
         $this->withToken('core-key')->postJson('/api/internal/master-data/usage', ['entity' => 'vehicles', 'ids' => [1]])->assertStatus(422);
-    }
-
-    public function test_a_bound_provider_adds_a_short_line_for_held_rows_only(): void
-    {
-        $company = $this->company(10);
-        $held = $this->localVehicle($company, 'Medic 1', ['sso_vehicle_id' => 501, 'is_active' => true]);
-        $this->localVehicle($company, 'Medic 2', ['sso_vehicle_id' => 502, 'is_active' => true]);
-
-        $seen = null;
-        $this->app->instance(ListUsageDetails::class, new class($seen) implements ListUsageDetails
-        {
-            public function __construct(public mixed &$seen) {}
-
-            public function details(string $entity, int $localCompanyId, array $localIds): array
-            {
-                $this->seen = [$entity, $localCompanyId, $localIds];
-
-                return [
-                    501 => "  12 service   records\n",
-                    502 => str_repeat('x', 300),
-                    999 => 'not asked',
-                ];
-            }
-        });
-
-        $response = $this->ask(10, 'vehicles', [501, 502])->assertOk();
-
-        $this->assertSame(['vehicles', $company, [501 => $held, 502 => $held + 1]], $seen);
-        $this->assertSame(['id' => 501, 'detail' => '12 service records'], $response->json('used.0'));
-        $this->assertSame(120, mb_strlen((string) $response->json('used.1.detail')));
-        $this->assertCount(2, $response->json('used'));
-    }
-
-    public function test_a_failing_provider_costs_only_its_lines(): void
-    {
-        $company = $this->company(10);
-        $this->localVehicle($company, 'Medic 1', ['sso_vehicle_id' => 501, 'is_active' => true]);
-        $this->app->instance(ListUsageDetails::class, new class implements ListUsageDetails
-        {
-            public function details(string $entity, int $localCompanyId, array $localIds): array
-            {
-                throw new RuntimeException('boom');
-            }
-        });
-
-        $this->ask(10, 'vehicles', [501])->assertOk()->assertJson(['used' => [['id' => 501, 'detail' => null]]]);
     }
 }

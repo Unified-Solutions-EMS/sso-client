@@ -61,11 +61,9 @@ Route::middleware(ValidateCoreApiKey::class)
     ->name('sso.roster-members');
 
 // List usage — CORE_APP_API_KEY auth. "Used by" on SSO's vehicle and
-// location pages asks whether this app holds given SSO vehicles or
-// locations for one company (DEV-451). Answered from the mirror; an app
-// that does not mirror the list says keeps_list: false. A company this app
-// does not have is a normal 200; 503 only when the list is switched on but
-// its mirror migration has not run.
+// location pages asks whether anything in this app points at given SSO
+// vehicles or locations for one company (DEV-451). The app's bound
+// ListUsageProvider answers; without one the app says answers: false.
 Route::middleware(ValidateCoreApiKey::class)
     ->post('/api/internal/master-data/usage', ListUsageController::class)
     ->name('sso.master-data-usage');

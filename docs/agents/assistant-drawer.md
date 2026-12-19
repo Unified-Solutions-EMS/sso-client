@@ -201,7 +201,11 @@ Read when your task touches: `resources/assistant/**`, `dist/assistant.js`, `<x-
      best_time, note}` answers the bootstrap shape (now `needs_teammate`, with "Call requested: (814) 555-0100,
      this afternoon") plus `callback.message`, shown as a local line "Our team will call you at … Replies also
      show up here.". **When:** eligible = route + `rating.enabled` + unrated + an assistant or staff reply with a
-     numeric id + not `needs_teammate` + not skipped for that thread in this tab (`rating-skipped:<id>`). Shown
+     numeric id + not `needs_teammate` + not `support.working` + not skipped for that thread in this tab
+     (`rating-skipped:<id>`). While SSO says the Assistant is still working on a reply in the background (DEV-566),
+     the card never shows and the 2 minute timer does not run; the poll that sees `working` turn false (with the
+     answer, or SSO gave up) starts the 2 minutes from then (DEV-570, James: "make both wait for the real
+     answer"; the phone app does the same, Unified-Mobile DEV-571). Shown
      when the status turns `resolved` (after "Our team marked this resolved."), on a bootstrap of a resolved
      thread, on reopening an earlier thread, 2 minutes after a reply with no typing (Assistant-only; while the
      drawer is closed it waits for the next open), when the drawer is closed, and when New conversation is
@@ -210,7 +214,7 @@ Read when your task touches: `resources/assistant/**`, `dist/assistant.js`, `<x-
      /assistant/rating {conversation_id, score 1..5, note?}` and `POST /assistant/callback {conversation_id, phone,
      best_time, note?}` (component settings `rating`, `callback`); an older component sends neither and never
      shows the card. Tests: `resources/assistant/tests/widget-rating.test.ts`,
-     `widget-rating-older-component.test.ts`, `AssistantProxyTest`.
+     `widget-rating-older-component.test.ts`, `widget-rating-working.test.ts`, `AssistantProxyTest`.
      **Review rows that need a choice** (2026-11-14): a row with `choice: {candidates: [{code, label, detail}]}`
      (a medication name that matched several codes, or none) renders the candidates as a radio group
      (`choice.ts`; arrow keys move focus, Enter / Space / click picks, because each pick is sent at once) plus

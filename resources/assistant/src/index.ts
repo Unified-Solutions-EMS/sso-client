@@ -2579,6 +2579,7 @@ class AssistantWidget {
         this.armRatingIdle();
 
         // Handed to our team by this turn: fetch the "Handed to our team" line now.
+        // Still working (DEV-566): the answer comes through the same poll.
         this.syncPolling(!wasWaiting && this.support?.status === 'needs_teammate');
     }
 
@@ -2653,15 +2654,18 @@ class AssistantWidget {
     /* Our team's replies */
 
     /**
-     * Polls while a teammate has the conversation: every 5 s while the drawer
-     * is open and the page is showing, every 20 s otherwise. Stops once the
-     * conversation is resolved or back with the Assistant, and starts over
-     * with every thread change (applyBootstrap).
+     * Polls while a teammate has the conversation, or while the Assistant is
+     * still working on its reply in the background (DEV-566): every 5 s while
+     * the drawer is open and the page is showing, every 20 s otherwise. Stops
+     * once the conversation is resolved or back with the Assistant and the
+     * reply has come, and starts over with every thread change
+     * (applyBootstrap).
      */
     private syncPolling(now = false): void {
-        const waiting = this.booted && this.support?.enabled === true && this.support.status === 'needs_teammate' && this.conversation !== null;
+        const withTeam = this.booted && this.support?.enabled === true && this.support.status === 'needs_teammate' && this.conversation !== null;
+        const waiting = withTeam || (this.booted && this.support?.working === true && this.conversation !== null);
 
-        this.syncRealtime(waiting);
+        this.syncRealtime(withTeam);
 
         if (!waiting) {
             this.stopPolling();
@@ -2681,7 +2685,8 @@ class AssistantWidget {
     }
 
     private pollDelay(): number {
-        if (this.socket.isLive()) {
+        // The background reply is not announced live, so it is always asked for.
+        if (this.socket.isLive() && this.support?.working !== true) {
             return TEAM_POLL_LIVE_MS;
         }
 

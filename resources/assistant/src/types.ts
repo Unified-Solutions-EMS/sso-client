@@ -72,6 +72,12 @@ export interface Support {
      * typing continues it.
      */
     closed?: boolean | null;
+    /**
+     * The Assistant's reply to the last message is still being worked on
+     * after the turn answered "still working" (DEV-566); the answer arrives
+     * through the updates poll. Absent from an older SSO.
+     */
+    working?: boolean | null;
 }
 
 export interface Seen {

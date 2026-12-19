@@ -15,7 +15,7 @@ Read when your task touches: `resources/assistant/**`, `dist/assistant.js`, `<x-
   things (`routes/assistant.php`, `src/Assistant/*`, config `sso.assistant`):
   1. **The drawer.** `<x-unified-assistant />` renders
      `<script src="/assistant/widget.js?v=…" defer data-unified-assistant='{…proxy paths, csrf}'>` when
-     `sso.assistant.enabled` and a user is signed in; nothing otherwise. Inertia/React apps put it in the
+     `sso.assistant.enabled` and a user is signed in; nothing otherwise. Since DEV-423 it also draws the training banner in front of the script tag in a training account (also when the Assistant is off); see `training-accounts.md`. Inertia/React apps put it in the
      root `app.blade.php`; Blade apps in the main layout; Filament panels via a `panels::body.end` render
      hook. Optional `setup-app="crew-scheduling"`
      prop makes every turn carry `setup_app`. The bundle is `dist/assistant.js` (vanilla TypeScript,

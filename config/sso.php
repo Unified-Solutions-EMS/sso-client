@@ -531,6 +531,9 @@ return [
         'user_model' => 'App\\Models\\User',
         'in_app_channels' => ['database', 'broadcast'],
         'cloner' => null,
+        // Apps that never show the training banner or the Switch links
+        // (DEV-423): SSO draws its own, the staff-only apps have no agency users.
+        'apps_without_banner' => ['sso', 'crm', 'devops'],
     ],
 
     /*

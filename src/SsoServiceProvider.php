@@ -339,6 +339,7 @@ class SsoServiceProvider extends ServiceProvider
         $this->loadViewComponentsAs('unified', [
             Assistant\View\Components\Assistant::class,
             Training\View\Components\TrainingBanner::class,
+            Training\View\Components\TrainingSwitchLinks::class,
         ]);
 
         $router = $this->app->make('router');

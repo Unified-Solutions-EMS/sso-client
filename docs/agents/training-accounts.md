@@ -1,12 +1,14 @@
 # Training accounts (DEV-415)
 
 Covers: the training link on the app's companies (`training_for_sso_company_id`, `isTraining()`), the
-message stop for texts, emails and push notifications, the optional banner component, and the
+message stop for texts, emails and push notifications, the training banner, the Switch to Training / Switch to
+Live links and `user.company_switched` (DEV-423), and the
 `training.clone` contract with its allow list and shared test.
 
 Read when your task touches: `src/Training/**`, `src/Concerns/KnowsTrainingAccount.php`,
 `src/Contracts/SecurityMessage.php`, `src/Testing/AssertsTrainingClonePlan.php`, `training.clone`,
-`training_for_company_id`, `<x-unified-training-banner />`, any code that sends a person a text,
+`training_for_company_id`, `<x-unified-training-banner />`, `<x-unified-training-switch-links />`,
+`TrainingSwitch`, `user.company_switched`, `switch_company`, any code that sends a person a text,
 email or push notification.
 
 ---
@@ -133,16 +135,134 @@ Covered automatically there: Billing's web and Assistant sends, CAD's facility i
 Crew's and HR's in-app notifications (never stopped), every queued notification or mail dispatched from a
 training session.
 
-## Banner (optional component)
+## Banner, Switch to Training and Switch to Live (DEV-415, DEV-423)
 
-`<x-unified-training-banner />` (optional `:company`, extra attributes merge onto the strip) renders, for a
-training account only: **"Training account: {agency}. Nothing here is a real call, patient or claim."**
-`{agency}` is the main agency's name as this app has it, or the training account's own name when the app
-has no copy of the main agency. It renders nothing for every other company. Inline styles (amber; `.dark`
-variant), `role="status"`, so it works without the app's CSS build. The words come from
-`Training\TrainingBanner::text($company = null)` / `agencyName()`, so DEV-423 (the banner in every app, the
-switch links, the menu) reuses them, for example as an Inertia shared prop. This package does not mount the
-banner anywhere.
+James asked on 2026-12-16 for a banner across the top of every page in a training account, in every
+agency-facing app, and Switch to Training / Switch to Live in each app's user menu. SSO's own side is
+DEV-421 (sso `TrainingSwitch`, `SwitchAccountController`, `Features/Training/TrainingBanner.tsx`).
+
+### The banner comes with `<x-unified-assistant />`
+
+- **Where:** the component every app already mounts for the Assistant draws it, from the server, in front
+  of the widget's script tag. An app gets it by taking the package version; no page changes. It is drawn
+  whether or not the Assistant is on (`sso.assistant.enabled`) and whether or not its script loads or SSO
+  turns the Assistant off for the person, because it is plain server markup, not built by the widget.
+- **Who:** a signed-in person whose selected company (`selected_company_id`) is a training account here.
+  Words: **"Training account: {agency}. Nothing here is a real call, patient or claim."** (`{agency}` is
+  the main agency's name as this app has it, or the training account's own name when the app has no copy
+  of the main agency; SSO's own banner names the training account itself). A **Switch to Live** button
+  shows only for people who also belong to the main agency here (`company_user`). There is no close
+  button. Live accounts, signed-out pages and visitors get nothing at all (the component's output is
+  byte for byte what it was).
+- **Never:** in SSO (it draws its own) or the staff-only apps: `sso.training.apps_without_banner`, default
+  `['sso', 'crm', 'devops']`, matched against `sso.app_slug`. Apps that published `config/sso.php` get the
+  default without republishing.
+- **Layout (why this way).** The banner takes real space at the top of the page instead of floating over
+  it: an inline script right after the markup moves it to the first child of `<body>`, marks
+  `<html data-unified-training>` and keeps `--unified-training-banner-height` on `<html>` equal to its
+  height (a `ResizeObserver`; about 33 to 37 px on a wide screen, 53 to 81 px at 390 px where the words wrap).
+  A floating strip would cover every app's top bar; taking space pushes an in-flow top bar (Crew's and
+ any other `AppLayout` built the same way) down by itself. Two things a page can still do wrong, and what the package does:
+  1. **A top bar pinned with `position: fixed` at the top** (CloudPCR's phone header, `fixed top-0`) would
+     sit on the banner. The script finds a fixed element over the banner (probing three points across it,
+     after layout, on resize and on page changes) and moves it down by the banner's height
+     (`top: calc(var(--unified-training-banner-height, 0px) + <its own top>)`, marked
+     `data-unified-training-offset`). Full-height layers (over 40% of the window: drawers, scrims, the
+     Assistant) are left alone. A shell that offsets itself with the variable is not touched.
+  2. **A shell sized to the window** (`h-screen` / `h-[100dvh]` body with a child at `h-full`, or a main at
+     `h-[calc(100vh-3rem)]`) now runs past the bottom of the window by the banner's height: the last
+     strip of the sidebar or list is cut off, and a full-height map loses its bottom edge. Only a
+     training account is affected. The app fixes it with the variable (below), in the pull request that
+     takes the version. Overlays the app pins under its own top bar (`fixed top-12` menus) need the same.
+  Without JavaScript at all the banner stays fixed across the top of the window (it then covers the top
+  bar; no Unified app works without JavaScript). It also survives Livewire `wire:navigate` (the new page's
+  banner replaces the old one) and Inertia visits (it sits outside the Inertia root). Verified 2026-12-19
+  in real built copies of Crew-Scheduling (Inertia, Laravel 13) and CloudPCR (Blade and Livewire, Laravel
+  11) at 390, 768 and 1440 wide.
+- **`<x-unified-training-banner />` (the optional component, DEV-415)** draws the same banner where the
+  app puts it (optional `:company`; extra attributes merge onto the strip), sets the same variable, and
+  does not move itself. One banner per page: whichever of the two components renders first draws it and the
+  other renders nothing for that request (`TrainingBanner::DRAWN` request attribute), so an app that mounts
+  both never shows two.
+- Code: `Training\TrainingSwitch` (the state), `Training\View\Components\TrainingBanner::claim()`,
+  `resources/views/components/training-banner.blade.php`, `Training\TrainingBanner::text()` /
+  `sentence()` for the words.
+
+### The menu links
+
+`Training\TrainingSwitch::current()` (or `::for($user, $companyOrLocalId)`) answers for the signed-in
+person and the selected company, from this app's synced tables only:
+
+| Selected company | Person also belongs to | Link |
+|---|---|---|
+| a training account | its main agency | **Switch to Live** |
+| a main agency | one of its training accounts | **Switch to Training** |
+| a main agency | several of its training accounts | **Switch to {name}**, one each, by name |
+| anything else, or a staff-only app | | none |
+
+Every link is `{SSO_BASE_URL}/switch-account?to={ssoCompanyId}&app={sso.app_slug}` (`TrainingSwitch::url()`),
+a plain link: SSO moves the person at once for a page load from a unified-apps.com app and asks first for
+anything else, re-checks that the move is allowed (refusing with "That account is not available."), sends
+them back to this app in the other account, and this app signs in again through the usual SSO handshake
+(no password). SSO, not this app, is the authority: a stale local copy can at worst show a link SSO turns down.
+
+- **Inertia apps:** in `HandleInertiaRequests::share()` add
+  `'training' => fn () => \Unified\SsoClient\Training\TrainingSwitch::current()->toArray()`. Shape:
+  `{is_training: bool, banner: string|null, live: {name, url}|null, links: [{label, url}]}`. Render
+  `training.links` in the user menu (desktop and phone) as plain `<a href>` items.
+- **Blade / Livewire apps:** `<x-unified-training-switch-links class="...the menu item classes..." />`
+  in the user menu: one `<a>` per link with those classes, nothing when there is no link.
+- **What it reads (checked 2026-12-19):** `companies.training_for_sso_company_id` (written at sign-in, on
+  `company.updated`, `user.created` / `user.updated`, as above) and `company_user`, which the sign-in sync and
+  user webhooks keep to the companies where the person has a role in **this** app (SSO leaves out
+  companies with No access here). That is exactly what SSO's switch also requires to land in this app, so
+  nothing is missing. Not known locally: whether SSO can sign either company in (suspended agencies) and
+  impersonation limits; SSO refuses those. A person in a pair who has never signed in to this app since
+  the link was made has the link already (company events carry it) but their own `company_user` rows only
+  as fresh as their last sign-in or user webhook.
+- **Cost:** with no training account anywhere in the app (`TrainingMessages::anyTrainingAccount()`,
+  memoized 30 s per process) neither the banner nor the links run a query. Otherwise one to three small
+  queries per page.
+
+### Other open sessions follow the switch (`user.company_switched`)
+
+SSO sends `user.company_switched` `{user, company, from_company_id, switched_at}` to the apps of the agency
+the person moved to (HMAC as every event, same `/api/sso/provision` endpoint, nothing new). The app the
+person switched from moves by the sign-in handshake. This event moves their **other** sessions here
+(another browser, a phone): the handler queues a `switch_company` session action and each session still on
+the old account moves on its next page, the way a role change reaches every open session
+(`EnforceSsoSessionActions`, `sessions-and-security.md`). Answers (always 200):
+`{"status":"ok"}`; `{"status":"ignored","reason":"not_a_member"}` when the person has no access to the named
+company here (they stay where they are); `unknown_user_or_company`; `unknown_from_company` (also when
+`from_company_id` is null); `older_than_queued` (a late delivery of an earlier switch).
+
+Known limit: the payload does not say whether a staff member made the switch while impersonating, so the
+impersonated person's own sessions here on the old account move too (only ever within their own pair).
+SSO could add `impersonating` to the payload if that matters.
+
+### What each app does in the pull request that takes the version
+
+1. `composer update unified/sso-client --prefer-dist` (and `php artisan migrate` if DEV-415's migration has
+   not run yet). The banner then appears in training accounts on every page that mounts
+   `<x-unified-assistant />`.
+2. Add the two menu links: the Inertia shared prop plus the menu items, or the Blade component, as above.
+   CloudPCR and Billing do this with DEV-416 and DEV-417.
+3. Offset what is sized to the window, with `var(--unified-training-banner-height, 0px)` (0 in a live
+   account, so live pages do not change):
+   - a shell child at `h-full` inside an `h-screen` / `h-[100dvh]` body: `h-[calc(100%-var(--unified-training-banner-height,0px))]`
+     (CloudPCR `layouts/app.blade.php`: `<div class="flex h-full">`; University the same);
+   - a main at `h-[calc(100vh-3rem)]`: `h-[calc(100vh-3rem-var(--unified-training-banner-height,0px))]`
+     (Crew `AppLayout.tsx`, also `md:h-[calc(100vh-5.75rem)]`);
+   - overlays pinned under the top bar, `fixed top-12`: `top-[calc(3rem+var(--unified-training-banner-height,0px))]`
+     and their `max-h-[calc(100vh-3rem)]` likewise (Crew's phone menu);
+   - full-screen pages and maps sized with `100vh` (CloudPCR's chart, CAD's dispatch board): the same
+     subtraction. Check each at 390, 768 and desktop in a training account.
+4. **University and the wiki** do not mount `<x-unified-assistant />`. Each adds one line as the first
+   child of `<body>` in its signed-in layouts: `<x-unified-training-banner />`
+   (University `resources/views/layouts/app.blade.php`; the wiki `resources/views/components/layouts/wiki.blade.php`
+   and `components/layouts/training.blade.php`). University's body is `h-screen overflow-hidden` with
+   `<div class="flex h-full">`, so it also takes the step 3 offset on that div; the wiki's body scrolls and
+   needs nothing else. They add the menu links like any Blade app.
 
 ## Training clone (`training.clone`)
 
@@ -288,4 +408,8 @@ column ending in `_id` not declared with `shared($column, $reason)`. A not-copie
 null, before the migration), `TrainingMessagesTest` (web session, security codes, recipients rule, pinned
 company, a job queued from a training session in a real `queue:work`, errors send), `TrainingCloneTest`
 (not supported, confirmation refusals, main never written, filters, remaps, repeat runs, link changed),
-`TrainingClonePlanTest` (plan rules and the shared test), `TrainingBannerTest`.
+`TrainingClonePlanTest` (plan rules and the shared test), `TrainingBannerTest`, `TrainingSwitchTest` (banner from
+`<x-unified-assistant />`, with and without the Assistant, the button, staff-only apps, unknown company, one
+banner when both components are mounted, menu links and the Inertia shape, no query without training
+accounts), `CompanySwitchedWebhookTest` (other sessions move once on a page load, non-members and unknown
+companies refused, late deliveries, the app's own role loader, Inertia full reload, impersonation).

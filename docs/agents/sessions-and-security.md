@@ -74,6 +74,18 @@ Read when your task touches: `EnforceSsoSessionActions`, `sso_session_actions`, 
   from the user row the guard loads on every request; `trial.seed_data` writes Admin / User for trial
   users who are not signed in yet; `company.deleted` is each app's own handler. Tests:
   `RoleChangeTakesEffectTest`.
+  **A switch between a main agency and its training account reaches every session (DEV-423, 2026-12-19).**
+  `user.company_switched` queues a `switch_company` action `{company_id, from_company_id, switched_at}`
+  (local ids; one row per user, a newer switch replaces it, an older delivery is dropped; expires like
+  `reload_roles`). Kept like `reload_roles`: each session stores the highest id it looked at in
+  `SESSION_SWITCH_SEEN_ID` (`sso_switch_seen_action_id`). It moves a session only on a page load (a GET
+  that is not a JSON call, or an Inertia visit; a form sent or a poll from a page still showing the old
+  account leaves it alone), only when that session is still on `from_company_id`, was signed in before
+  `switched_at`, and the person still belongs to the new account in `company_user`. Roles load first
+  through the user's own `loadRolesForCompany()` (an app's override is the one called); if that throws
+  the session stays put and tries again next page. `impersonated_company_id` follows when it was the old
+  account. An Inertia visit that moved answers 409 with `X-Inertia-Location`, so the page reloads in full
+  and the server-drawn training banner matches the new account. Tests: `CompanySwitchedWebhookTest`.
 - **Legacy cookie scrub** — `Middleware\PurgeLegacyApexCookies` (`sso.purge-legacy-cookies`), also
   auto-appended to the `web` group. The legacy ASP.NET app set several cookies on `.unified-apps.com`,
   so browsers still send them to every app on the platform; its own logout only wrote host-only

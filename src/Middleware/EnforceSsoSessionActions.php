@@ -5,6 +5,7 @@ namespace Unified\SsoClient\Middleware;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\HttpFoundation\Response;
 use Unified\SsoClient\Concerns\SyncsCompanyRoles;
@@ -30,6 +31,10 @@ use Unified\SsoClient\SsoSessionState;
  *     the person can still use. These rows are not deleted when applied:
  *     each session remembers the highest one it has seen, so every open
  *     session (other browsers, other instances) applies the change once.
+ *   - switch_company: the person used Switch to Training or Switch to Live
+ *     in SSO (DEV-423). Kept like reload_roles: every session still on the
+ *     account they left moves to the new one on its next page, once, and
+ *     loads its roles there through the app's own loadRolesForCompany().
  *
  * Runs only on authenticated requests; unauthenticated traffic has
  * nothing to apply. Safe to register in the global `web` group.
@@ -41,6 +46,9 @@ class EnforceSsoSessionActions
 
     /** Highest reload_roles action id this session has already applied. */
     public const SESSION_ROLES_SEEN_ID = 'sso_roles_seen_action_id';
+
+    /** Highest switch_company action id this session has already looked at. */
+    public const SESSION_SWITCH_SEEN_ID = 'sso_switch_seen_action_id';
 
     public function __construct(protected SsoSessionState $sessionState) {}
 
@@ -69,11 +77,21 @@ class EnforceSsoSessionActions
 
         $signedInAt = (int) $request->session()->get(self::SESSION_SIGNED_IN_AT, 0);
         $rolesSeenId = (int) $request->session()->get(self::SESSION_ROLES_SEEN_ID, 0);
+        $switchSeenId = (int) $request->session()->get(self::SESSION_SWITCH_SEEN_ID, 0);
         $forceLogout = false;
         $setCompanyId = null;
         $roleChanges = [];
+        $switch = null;
 
         foreach ($actions as $action) {
+            if ($action->action === SsoSessionAction::ACTION_SWITCH_COMPANY) {
+                if ((int) $action->getKey() > $switchSeenId) {
+                    $switch = $action;
+                }
+
+                continue;
+            }
+
             if ($action->action === SsoSessionAction::ACTION_RELOAD_ROLES) {
                 if ((int) $action->getKey() > $rolesSeenId) {
                     $roleChanges[] = $action;
@@ -109,11 +127,87 @@ class EnforceSsoSessionActions
             }
         }
 
-        if ($roleChanges !== [] && $this->applyRoleChanges($request, $roleChanges, $setCompanyId !== null && $setCompanyId > 0)) {
+        $switched = false;
+
+        if ($switch !== null && $this->isPageLoad($request)) {
+            $switched = $this->applySwitch($request, $switch, $signedInAt);
+        }
+
+        if ($roleChanges !== [] && $this->applyRoleChanges($request, $roleChanges, ($setCompanyId !== null && $setCompanyId > 0) || $switched)) {
             return $this->leaveCompany($request);
         }
 
+        if ($switched && $request->headers->has('X-Inertia')) {
+            // The training banner is drawn by the server around the Inertia
+            // root, so the page has to load in full to show the new account.
+            return response('', 409)->header('X-Inertia-Location', $request->fullUrl());
+        }
+
         return $next($request);
+    }
+
+    /**
+     * Only a page the person opens moves the session: a GET for a full page
+     * or an Inertia visit. A background call (a poll, a JSON fetch) or a form
+     * sent from a page still showing the old account leaves it alone, so
+     * nothing is saved into an account the person was not looking at.
+     */
+    protected function isPageLoad(Request $request): bool
+    {
+        return $request->isMethod('GET') && ($request->headers->has('X-Inertia') || ! $request->expectsJson());
+    }
+
+    /**
+     * Move this session to the account the person switched to, when it is
+     * still on the account they left, was signed in before the switch, and
+     * the person still belongs to the new account here. Roles load first, so
+     * a failure leaves the session where it was and the move is tried again
+     * on the next page. Returns true when the session moved.
+     */
+    protected function applySwitch(Request $request, SsoSessionAction $switch, int $signedInAt): bool
+    {
+        $toId = (int) ($switch->payload['company_id'] ?? 0);
+        $fromId = (int) ($switch->payload['from_company_id'] ?? 0);
+        $switchedAt = strtotime((string) ($switch->payload['switched_at'] ?? '')) ?: null;
+        $selectedId = $this->sessionState->getSelectedCompanyId();
+
+        $applies = $toId > 0
+            && $fromId > 0
+            && (string) $selectedId === (string) $fromId
+            && ($signedInAt === 0 || $switchedAt === null || $signedInAt <= $switchedAt)
+            && DB::table('company_user')->where('user_id', Auth::id())->where('company_id', $toId)->exists();
+
+        if (! $applies) {
+            $request->session()->put(self::SESSION_SWITCH_SEEN_ID, (int) $switch->getKey());
+
+            return false;
+        }
+
+        try {
+            $user = Auth::user();
+
+            if ($user && method_exists($user, 'loadRolesForCompany')) {
+                $user->loadRolesForCompany($toId);
+            }
+        } catch (\Throwable $e) {
+            Log::warning('SSO session: could not load roles for the account the person switched to, staying put', [
+                'user_id' => Auth::id(),
+                'company_id' => $toId,
+                'error' => $e->getMessage(),
+            ]);
+
+            return false;
+        }
+
+        $this->sessionState->storeSelectedCompanyId($toId);
+
+        if ((string) $request->session()->get('impersonated_company_id') === (string) $fromId) {
+            $request->session()->put('impersonated_company_id', $toId);
+        }
+
+        $request->session()->put(self::SESSION_SWITCH_SEEN_ID, (int) $switch->getKey());
+
+        return true;
     }
 
     /**

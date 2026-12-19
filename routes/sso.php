@@ -4,6 +4,7 @@ use Illuminate\Support\Facades\Route;
 use Unified\SsoClient\Health\HealthController;
 use Unified\SsoClient\Http\AgencyStatus\AgencyStatusController;
 use Unified\SsoClient\Http\CspReportController;
+use Unified\SsoClient\Http\ListUsageController;
 use Unified\SsoClient\Http\RosterMembersController;
 use Unified\SsoClient\Http\SsoActionController;
 use Unified\SsoClient\Http\SsoCallbackController;
@@ -58,6 +59,14 @@ Route::middleware(ValidateCoreApiKey::class)
 Route::middleware(ValidateCoreApiKey::class)
     ->get('/api/internal/roster/{ssoCompanyId}', RosterMembersController::class)
     ->name('sso.roster-members');
+
+// List usage — CORE_APP_API_KEY auth. "Used by" on SSO's vehicle and
+// location pages asks whether anything in this app points at given SSO
+// vehicles or locations for one company (DEV-451). The app's bound
+// ListUsageProvider answers; without one the app says answers: false.
+Route::middleware(ValidateCoreApiKey::class)
+    ->post('/api/internal/master-data/usage', ListUsageController::class)
+    ->name('sso.master-data-usage');
 
 // Browser reports for the report-only Content-Security-Policy that the
 // SecurityHeaders middleware sends (UNI-1778). Unauthenticated by nature

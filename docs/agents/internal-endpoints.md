@@ -2,7 +2,7 @@
 
 Moved verbatim from this repo's `CLAUDE.md` on 2026-11-30. Covers: The `CORE_APP_API_KEY` routes the package registers for SSO to call: agency status, the settings rail, and the SSO dashboard widget and action endpoints.
 
-Read when your task touches: `/api/internal/health`, `src/Health/**`, slow queries, scheduler heartbeat, `/api/internal/agency-status/*`, `/api/internal/settings/*`, `AgencyStatusProvider`, settings rail, `POST /api/sso/dashboard`, dashboard widgets, `dashboard_provider`, dashboard actions.
+Read when your task touches: `/api/internal/master-data/usage`, `ListUsageProvider`, `/api/internal/health`, `src/Health/**`, slow queries, scheduler heartbeat, `/api/internal/agency-status/*`, `/api/internal/settings/*`, `AgencyStatusProvider`, settings rail, `POST /api/sso/dashboard`, dashboard widgets, `dashboard_provider`, dashboard actions.
 
 ---
 
@@ -232,3 +232,40 @@ stays exact. The p95 is approximate (fixed buckets 100 ms to 60 s, never above t
 **How DevOps calls it.** One `GET {base}/api/internal/health` per app per sweep with `Authorization: Bearer
 <CORE_APP_API_KEY>` (or `X-API-KEY`), timeout about 5 s. `{base}` is the deployment's own address: stable's
 `APP_URL` / `RELEASE_STABLE_URL`, beta's `RELEASE_BETA_URL`, alpha's own address. Each answer names its `channel`.
+
+## List usage (`POST /api/internal/master-data/usage`, DEV-451, 2026-12-17)
+
+"Used by" on SSO's vehicle and location pages (Settings > Vehicles / Locations) asks each of the agency's apps
+whether anything in it points at the vehicle or location. Having a copy is not use: the mirrors copy every row.
+Registered by the package (`routes/sso.php`, name `sso.master-data-usage`) behind `ValidateCoreApiKey`. Code:
+`src/Http/ListUsageController.php`. Tests: `tests/Feature/MasterData/Usage/*`.
+
+**Each app that keeps a list binds `Contracts\ListUsageProvider`**
+(`usage(string $entity, int $localCompanyId, array $localIds): ?array`; `$localIds` = local id keyed by SSO id,
+turned-off rows included). Return a line keyed by SSO id for rows in use only, or null for a list the app does not
+answer for. Filter every query by `$localCompanyId` (§4a). Counts and plain nouns only ("2 units"), never patient
+details, names or record text.
+
+Request (JSON body): `{"sso_company_id": 12, "entity": "vehicles" | "locations", "ids": [501, 502]}`, 1 to 500 SSO
+ids. Anything else is a 422 `{error, fields}`.
+
+Answer, 200:
+
+```json
+{"app_slug": "fleet-management", "entity": "vehicles", "keeps_list": true, "answers": true, "provisioned": true,
+ "used": [{"id": 501, "detail": "12 service requests"}]}
+```
+
+- `keeps_list` is `config("sso.master_data.<entity>")`. `false`: the app does not keep the list, so it is not
+  applicable.
+- `answers: false`: the app keeps the list but has no provider for it, so it cannot say. SSO shows it as not
+  checked, never as "not using it". The same goes for a 404 from an app on an older package.
+- `provisioned: false` (with `used: []`) is a company this app does not have: a normal answer, not an error.
+- `used` lists the asked ids something points at. Only rows of the company resolved from `companies.sso_company_id`
+  (the authoritative source, §4a), linked by the mirror's SSO id column and not soft-deleted, reach the provider.
+  The package drops ids it was not asked about, collapses whitespace and cuts lines to 120 characters.
+- 503 `{app_slug, entity, error}` when the provider throws (the exception class is logged) or the list is switched on
+  but the mirror migration has not run. SSO shows the app as not checked.
+
+SSO side: `App\Services\AgencyLists\ListUsage` (vehicles and locations pages, a deferred prop), modelled on
+`FacilityUsage`; it asks only the apps in its config list that the agency has, all at once with a short timeout.

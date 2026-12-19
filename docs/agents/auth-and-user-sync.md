@@ -115,7 +115,10 @@ Read when your task touches: `src/SsoClient.php`, `src/Support/SsoSingleFlight*`
   `companies.timezone` in both the login sync and the `company.updated` webhook, guarded by
   `Schema::hasColumn()` so apps that haven't adopted the column ignore it. Apps must NOT ship their
   own timezone selector.
-- **Migrations** — `sso_session_actions` table, `users.staff_roles`, `users.text_preferences` and `companies.release_channel` columns,
+- **Training link (DEV-415)** — the login sync writes `companies[].training_for_company_id` onto
+  `companies.training_for_sso_company_id` (missing key: left alone; null: cleared), for matched and newly
+  created companies. `is_internal` and `status` are NOT synced at sign-in. Detail: `training-accounts.md`.
+- **Migrations** — `sso_session_actions` and `sso_training_clone_rows` tables, `users.staff_roles`, `users.text_preferences`, `companies.release_channel` and `companies.training_for_sso_company_id` columns,
   loaded from the package (each guarded with `Schema::hasColumn()`, so a second copy in an app is harmless).
 
 ---
@@ -152,5 +155,7 @@ Read when your task touches: `src/SsoClient.php`, `src/Support/SsoSingleFlight*`
   `User::query()->wantsText(TextKind::AgencyMessages)` (MySQL and SQLite; a missing key or a null column
   counts as the default; with no column yet, a kind that starts on keeps everyone and one that starts off
   keeps nobody). `$user->textPreferences()` returns the full effective map. Every text to a person goes
-  through one of these; never send a kind the person turned off. Tests: `TextKindTest`,
+  through one of these; never send a kind the person turned off. A text sent without Laravel's notification
+  system also asks `app(Training\TrainingMessages::class)->stops($company)` first: training accounts never
+  text anyone (DEV-415, `training-accounts.md`). Tests: `TextKindTest`,
   `ReceivesTextsTest`, `TextPreferencesSyncTest`.

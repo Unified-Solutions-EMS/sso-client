@@ -18,6 +18,7 @@ use Unified\SsoClient\MasterData\Personnel\PersonnelMirror;
 use Unified\SsoClient\MasterData\Qualifications\QualificationMirror;
 use Unified\SsoClient\Release\ReleaseChannel;
 use Unified\SsoClient\Texts\SyncedUserColumns;
+use Unified\SsoClient\Training\TrainingAccounts;
 
 class SsoUserSynchronizer implements SsoUserSynchronizerContract
 {
@@ -374,6 +375,9 @@ class SsoUserSynchronizer implements SsoUserSynchronizerContract
                 if ($releaseChannel !== null && ($company->getAttribute(ReleaseChannel::COLUMN) ?? null) !== $releaseChannel) {
                     $updates[ReleaseChannel::COLUMN] = $releaseChannel;
                 }
+                // The main agency a training account is for: a missing key
+                // leaves it alone, an explicit null clears it.
+                $updates += TrainingAccounts::updatesFor($company, $companyData);
                 if ($updates !== []) {
                     $company->forceFill($updates)->save();
                 }
@@ -389,6 +393,11 @@ class SsoUserSynchronizer implements SsoUserSynchronizerContract
                 // the package-managed column as fillable. Stable is the column default.
                 if ($releaseChannel !== null && $releaseChannel !== ReleaseChannel::STABLE) {
                     $company->forceFill([ReleaseChannel::COLUMN => $releaseChannel])->save();
+                }
+
+                $trainingLink = TrainingAccounts::updatesFor($company, $companyData);
+                if ($trainingLink !== []) {
+                    $company->forceFill($trainingLink)->save();
                 }
 
                 // Keep the lookup maps current so a later payload entry that

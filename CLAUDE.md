@@ -51,6 +51,10 @@ the area your task touches before you change it (table below).
 - **Every text to a person checks their choice** (`ReceivesTexts::wantsText()` / the `wantsText` scope);
   sign-in and verification codes excepted; new kinds go into `Texts\TextKind` first. Detail:
   `docs/agents/auth-and-user-sync.md`.
+- **Training accounts never text, email or notify people** (DEV-415): Laravel mail and notifications are
+  stopped by the package; any other send (Twilio, SSO's text endpoints, push) calls
+  `TrainingMessages::stops()` first; sign-in and security codes carry `Contracts\SecurityMessage`. When the
+  agency cannot be told, send. Detail: `docs/agents/training-accounts.md`.
 - **The Assistant never deletes**, its wording is binding (no "chat", "bot", "AI", "support"; no em
   dashes), and tool `args` are never logged. Detail: `docs/agents/assistant-proxy-and-tools.md`.
 - **Master data mirrors never hard-delete rows an app keeps its own data on** (`ChildRowPolicy`).
@@ -79,6 +83,7 @@ the area your task touches before you change it (table below).
 | `docs/agents/sessions-and-security.md` | Session actions, legacy cookie scrub, security headers/HTTPS/CORS, `CORE_APP_API_KEY` rotation | `EnforceSsoSessionActions`, force logout, `PurgeLegacyApexCookies`, `config/security-headers.php`, CSP, CORS, `ValidateCoreApiKey`, key rotation |
 | `docs/agents/master-data-mirrors.md` | Mirror framework, cutover order, qualifications, divisions, locations, vehicles | `src/MasterData/**`, `SSO_MASTER_DATA_*`, `CatalogMirror`, `ChildRowPolicy`, `sso_*_id` links |
 | `docs/agents/master-data-entities.md` | Facilities, medications, procedures, personnel, agency, contacts, devices, state configurations, units, rotations, other agencies | `PersonnelMirror`, `writeThrough`, `ProjectedMirror`, `UnitMirror`, seats, `Rotations`, `OtherAgencyMirror`, `pushRow` |
+| `docs/agents/training-accounts.md` | Training link (`isTraining()`), message stop, banner, `training.clone` and the allow list | `src/Training/**`, `training_for_company_id`, `KnowsTrainingAccount`, `SecurityMessage`, `TrainingMessages`, `TrainingCloner`, `ClonePlan`, `AssertsTrainingClonePlan`, `<x-unified-training-banner />`, sending a person any text, email or push |
 | `docs/agents/release-channels.md` | Stable/beta/alpha deployments on one database, `release:check-migrations` | `src/Release/**`, `release_channel`, `APP_CHANNEL`, `RELEASE_*` env, beta queues, any migration |
 | `docs/agents/release-discipline-and-checkouts.md` | How a change reaches apps, blast radius, checkouts and in-flight branches | shipping a package change, `composer.lock` path-repo trouble, wiring a dashboard widget, which checkout to use |
 

@@ -59,6 +59,9 @@ the area your task touches before you change it (table below).
   dashes), and tool `args` are never logged. Detail: `docs/agents/assistant-proxy-and-tools.md`.
 - **Master data mirrors never hard-delete rows an app keeps its own data on** (`ChildRowPolicy`).
   Detail: `docs/agents/master-data-mirrors.md`.
+- **Vehicle identity never depends on VIN** (DEV-533): a vehicle is its SSO uuid (`sso_vehicle_uuid`);
+  the VIN may only veto a unit number or call sign match, never make one. Detail:
+  `docs/agents/master-data-mirrors.md`.
 - **Stable and beta share one database:** a migration may add, never take away or tighten
   (`release:check-migrations`). Detail: `docs/agents/release-channels.md`.
 - **QA gate:** no pre-push test hook and no CI in this repo. Run `composer test` and

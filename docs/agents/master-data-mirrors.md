@@ -272,9 +272,24 @@ Read when your task touches: `src/MasterData/**`, `SSO_MASTER_DATA_*`, `CatalogM
     table's `ChildRowPolicy` (unlink unless it declares otherwise; the CloudPCR template declares
     `delete`); an unlinked local child is adopted by level / year when exactly one fits, otherwise kept and
     counted as `unlinked_children` on the resync. A row whose only change is a child reports `updated`.
-  - Adoption and `--link-by-name` go VIN first, then unit number, then call sign (adoption only),
-    normalized like SSO (trim, uppercase, no spaces or hyphens). A unit number or call sign candidate
-    whose VIN differs from SSO's is never adopted (a replacement rig that kept the unit number).
+  - **Vehicle identity never depends on VIN** (DEV-533, James 2026-12-19). A vehicle is identified by
+    SSO's uuid (NEMSIS needs one per vehicle); the VIN is an optional attribute, because not every
+    agency enters one and two vehicles can carry the same VIN by mistake. Never add a step that
+    matches, links or merges vehicles by VIN, here or in an app.
+  - SSO's uuid is kept in `sso_vehicle_uuid` (nullable, plain `(company_id, sso_vehicle_uuid)` index,
+    migration `2026_12_19_100000_add_sso_vehicle_uuid_to_vehicles_mirror`, published with
+    `sso-master-data-vehicles`). The mirror writes it wherever it writes `sso_updated_at` (webhook,
+    `vehicle.batch_updated`, resync) and with the link when a delivery adopts a row, so projections
+    need no change; the next resync fills it on rows linked before it existed. A record without a
+    uuid keeps the stored one. An app that has not run the migration keeps mirroring without it
+    (`Schema::hasColumn` guard). The push sends the stored uuid as `uuid` when the projection does
+    not send its own (CloudPCR's sends the DEM export's uuid).
+  - Adoption goes SSO uuid (an unlinked row holding it) first, then unit number, then call sign,
+    each only when exactly one unlinked row fits, normalized like SSO (trim, uppercase, no spaces or
+    hyphens). The VIN only vetoes: a unit number or call sign candidate whose VIN differs from SSO's
+    is never adopted (a replacement rig that kept the unit number). `--link-by-name` links by unit
+    number only. Rows linked by VIN before DEV-533 stay linked: the link is the SSO id, and nothing
+    re-matches a linked row.
   - `home_location_id` / `division_id` are translated through the locations and divisions mirrors'
     links (null clears; an id not linked here leaves the local value). The push sends
     `home_location_sso_id` / `division_sso_id` when the local row's link is confirmed, otherwise
@@ -289,12 +304,14 @@ Read when your task touches: `src/MasterData/**`, `SSO_MASTER_DATA_*`, `CatalogM
     [{local_id, ...}], yearly_usage: [{local_id, ...}]}]}` -> `{created, matched, filled, conflicts,
     unresolved_locations, unresolved_divisions, partial (with kept), refused, invalid, mapping:
     {local_id: {sso_id, updated_at, crew_levels: {child_local_id: sso_child_id}, yearly_usage: {...}}}}`.
-    SSO matches VIN, then unit number, then call sign; never overwrites a match. Unit numbers are cut
+    SSO matches the row an earlier push linked, then (before SSO's DEV-533 change) VIN, unit number and
+    call sign; never overwrites a match. Unit numbers are cut
     at 25 on push. Events `vehicle.created|updated|deactivated`, full row, all upsert; an app's push reaches the
     other apps as `vehicle.batch_updated` `{ids, vehicles: [...]}` (up to 200 rows, child rows included, applied
     like a resync page, nothing turned off).
   - Cutover: bind the projection (unless the standard one fits); publish `sso-master-data-vehicles` and
-    migrate; push divisions and locations first; `sso:push-master-data vehicles --dry-run`, then for
+    migrate (an app already mirroring publishes the tag again after a package update: `vendor:publish`
+    skips the files it has and adds new ones such as the uuid migration); push divisions and locations first; `sso:push-master-data vehicles --dry-run`, then for
     real (flag off); settle `conflicts` (a `unit_number_differs` means the resync will write SSO's unit
     number, so set the export override in SSO first if the state must keep seeing the old one),
     `unresolved_*`, `partial` and `refused` in SSO Settings > Vehicles; `SSO_MASTER_DATA_VEHICLES=true`;

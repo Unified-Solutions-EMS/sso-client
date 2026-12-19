@@ -267,6 +267,7 @@ class SsoServiceProvider extends ServiceProvider
         $this->publishesMigrations([
             __DIR__.'/../database/master-data/2026_10_11_000000_create_or_extend_vehicles_mirror.php' => database_path('migrations/2026_10_11_000000_create_or_extend_vehicles_mirror.php'),
             __DIR__.'/../database/master-data/2026_10_13_200000_add_sso_removed_at_to_mirror_child_tables.php' => database_path('migrations/2026_10_13_200000_add_sso_removed_at_to_mirror_child_tables.php'),
+            __DIR__.'/../database/master-data/2026_12_19_100000_add_sso_vehicle_uuid_to_vehicles_mirror.php' => database_path('migrations/2026_12_19_100000_add_sso_vehicle_uuid_to_vehicles_mirror.php'),
         ], 'sso-master-data-vehicles');
 
         $this->publishesMigrations([

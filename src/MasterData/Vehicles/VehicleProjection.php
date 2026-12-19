@@ -35,7 +35,11 @@ interface VehicleProjection
     /** The local column holding the unit number (SSO `unit_number`, dVehicle.01). */
     public function unitNumberColumn(): string;
 
-    /** The local VIN column, or null. Adoption tries it before the unit number. */
+    /**
+     * The local VIN column, or null. A VIN never identifies a vehicle: it
+     * only stops a unit number or call sign adoption when both sides have
+     * one and they differ.
+     */
     public function vinColumn(): ?string;
 
     /** The local call sign column, or null. Adoption tries it after the unit number. */

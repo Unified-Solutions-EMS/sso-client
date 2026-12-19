@@ -95,21 +95,21 @@ class VehicleWebhookTest extends VehiclesTestCase
         $this->assertNull($row->division_id);
     }
 
-    public function test_an_unlinked_row_is_adopted_by_vin_first_as_pending_and_left_alone(): void
+    public function test_an_unlinked_row_is_adopted_by_unit_number_never_by_vin_as_pending_and_left_alone(): void
     {
-        $byVin = $this->localVehicle($this->companyId, 'Ambulance 7', ['vin' => '1fduf4ht5lda12345', 'color' => 'Yellow']);
-        $sameUnit = $this->localVehicle($this->companyId, 'M 1');
+        $sameVin = $this->localVehicle($this->companyId, 'Ambulance 7', ['vin' => 'testvin0000000001', 'color' => 'Yellow']);
+        $sameUnit = $this->localVehicle($this->companyId, 'M 1', ['color' => 'Red']);
 
-        $this->deliver('vehicle.created', 70, $this->vehicleRecord(901, 'M-1', ['vin' => '1FDUF4HT5LDA12345']))
+        $this->deliver('vehicle.created', 70, $this->vehicleRecord(901, 'M-1', ['vin' => 'TESTVIN0000000001']))
             ->assertJson(['result' => 'linked']);
 
-        $row = DB::table('vehicles')->find($byVin);
-        $this->assertSame([901, true, 'Ambulance 7', 'Yellow'], [(int) $row->sso_vehicle_id, (bool) $row->sso_link_pending, $row->unit_number, $row->color]);
-        $this->assertNull(DB::table('vehicles')->find($sameUnit)->sso_vehicle_id);
+        $row = DB::table('vehicles')->find($sameUnit);
+        $this->assertSame([901, true, 'M 1', 'Red'], [(int) $row->sso_vehicle_id, (bool) $row->sso_link_pending, $row->unit_number, $row->color]);
+        $this->assertNull(DB::table('vehicles')->find($sameVin)->sso_vehicle_id, 'a shared VIN identifies nothing');
 
         $this->deliver('vehicle.deactivated', 70, $this->vehicleRecord(901, 'M-1', ['is_active' => false]))
             ->assertJson(['result' => 'pending']);
-        $this->assertTrue((bool) DB::table('vehicles')->find($byVin)->is_active);
+        $this->assertTrue((bool) DB::table('vehicles')->find($sameUnit)->is_active);
     }
 
     public function test_a_unit_number_match_with_a_different_vin_is_another_vehicle(): void

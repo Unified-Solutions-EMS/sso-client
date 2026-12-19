@@ -24,13 +24,17 @@ use Unified\SsoClient\MasterData\Support\MappingLinker;
  * its crew-level / yearly-usage child tables come from the bound
  * VehicleProjection; this class owns what every app shares:
  *
- * - linking by SSO id (`sso_vehicle_id`), adopting an unlinked local row by
- *   VIN first, then unit number, then call sign, all normalized the way SSO
- *   matches (trim, uppercase, no spaces or hyphens); a unit number or call
- *   sign candidate whose VIN differs from SSO's is never adopted (a replaced
- *   rig that kept its unit number is another vehicle). Adoption by a
- *   delivery is pending until the push, --link-by-name or a resync confirms
- *   it (CatalogMirror);
+ * - linking by SSO id (`sso_vehicle_id`) and keeping SSO's uuid beside it
+ *   (`sso_vehicle_uuid`, when the app ran that migration). A vehicle is
+ *   identified by its uuid, never by its VIN: not every agency enters VINs
+ *   and two vehicles can carry the same one by mistake. An unlinked local
+ *   row is adopted by SSO's uuid first, then unit number, then call sign
+ *   (normalized the way SSO matches: trim, uppercase, no spaces or
+ *   hyphens), each only when exactly one row fits. The VIN only ever vetoes:
+ *   a unit number or call sign candidate whose VIN differs from SSO's is
+ *   never adopted (a replaced rig that kept its unit number is another
+ *   vehicle). Adoption by a delivery is pending until the push,
+ *   --link-by-name or a resync confirms it (CatalogMirror);
  * - turn off, never delete: SSO turning a vehicle off, or a resync no longer
  *   listing it, sets the active flag false. PCRs, checks and shifts hold
  *   vehicle ids;
@@ -49,10 +53,15 @@ use Unified\SsoClient\MasterData\Support\MappingLinker;
  *   kept and counted as `unlinked_children` on a resync;
  * - the push (SeedsSso): the app's rows go up once, before the flag is on,
  *   children included with their local ids, and SSO's mapping links both.
+ *   A row that already holds SSO's uuid sends it as `uuid` unless the
+ *   projection sends its own.
  */
 class VehicleMirror extends CatalogMirror implements SeedsSso
 {
     public const SSO_ID_COLUMN = 'sso_vehicle_id';
+
+    /** SSO's uuid for the linked vehicle (NEMSIS needs one per vehicle). */
+    public const SSO_UUID_COLUMN = 'sso_vehicle_uuid';
 
     /** SSO's unit number limit; longer local unit numbers are cut on push. */
     public const MAX_UNIT_NUMBER_LENGTH = 25;
@@ -85,6 +94,8 @@ class VehicleMirror extends CatalogMirror implements SeedsSso
     private int $unlinkedChildren = 0;
 
     private ?LinkedChildRows $childRows = null;
+
+    private ?bool $storesSsoUuid = null;
 
     public function __construct(
         LocalTenantResolver $tenants,
@@ -180,6 +191,10 @@ class VehicleMirror extends CatalogMirror implements SeedsSso
         $record = $this->withName($record);
         $result = parent::upsert($localCompanyId, $record, $delivery);
 
+        if ($result === 'linked' && $delivery) {
+            $this->keepSsoUuid($localCompanyId, $record);
+        }
+
         if (! in_array($result, ['created', 'updated', 'unchanged'], true) && ($delivery || $result !== 'linked')) {
             return $result;
         }
@@ -204,19 +219,6 @@ class VehicleMirror extends CatalogMirror implements SeedsSso
         return $this->childTables() === [] ? $counts : $counts + ['unlinked_children' => $this->unlinkedChildren];
     }
 
-    /**
-     * Cutover helper: links unlinked local rows by VIN first (unique on both
-     * sides), then by unit number. Never creates, merges or deletes.
-     */
-    public function linkByName(int $localCompanyId, array $snapshot): array
-    {
-        $byVin = $this->linkByVin($localCompanyId, $this->snapshotRecords($snapshot));
-        $result = parent::linkByName($localCompanyId, $snapshot);
-        $result['linked'] = [...$byVin, ...$result['linked']];
-
-        return $result;
-    }
-
     public function importBatchSize(): int
     {
         return 1000;
@@ -238,6 +240,9 @@ class VehicleMirror extends CatalogMirror implements SeedsSso
         ], fn (array $reference): bool => $reference[0] !== null);
 
         $columns = [$this->activeColumn().' as mirror_is_active', ...$this->projection->pushColumns()];
+        if ($this->storesSsoUuid()) {
+            $columns[] = self::SSO_UUID_COLUMN.' as mirror_sso_uuid';
+        }
         foreach ($references as $key => [$column]) {
             $columns[] = "{$column} as mirror_{$key}_id";
         }
@@ -268,7 +273,13 @@ class VehicleMirror extends CatalogMirror implements SeedsSso
                 }
             }
 
-            return $vehicle + $this->projection->toImport($localCompanyId, $row) + ($children[(int) $row->id] ?? []);
+            $fields = $this->projection->toImport($localCompanyId, $row);
+
+            if (! isset($fields['uuid']) && is_string($row->mirror_sso_uuid ?? null) && $row->mirror_sso_uuid !== '') {
+                $fields['uuid'] = $row->mirror_sso_uuid;
+            }
+
+            return $vehicle + $fields + ($children[(int) $row->id] ?? []);
         }, $rows);
 
         return [
@@ -314,6 +325,7 @@ class VehicleMirror extends CatalogMirror implements SeedsSso
             'is_active' => array_key_exists('is_active', $record) ? (bool) $record['is_active'] : true,
             'sort_order' => isset($record['sort_order']) ? max(0, (int) $record['sort_order']) : null,
             'sso_updated_at' => $this->normalizeTimestamp($record['updated_at'] ?? null),
+            'sso_uuid' => $this->ssoUuid($record),
             'columns' => $this->projection->toColumns($record),
         ];
     }
@@ -364,6 +376,10 @@ class VehicleMirror extends CatalogMirror implements SeedsSso
             $columns[self::SSO_UPDATED_AT_COLUMN] = $attributes['sso_updated_at'];
         }
 
+        if ($attributes['sso_uuid'] !== null && $this->storesSsoUuid()) {
+            $columns[self::SSO_UUID_COLUMN] = $attributes['sso_uuid'];
+        }
+
         return $columns;
     }
 
@@ -387,16 +403,17 @@ class VehicleMirror extends CatalogMirror implements SeedsSso
     protected function findAdoptableFor(int $localCompanyId, array $record): ?object
     {
         $unlinked = $this->scoped($localCompanyId)->whereNull($this->ssoIdColumn())->get();
-        $vin = $this->normalizeName((string) ($record['vin'] ?? ''));
-        $vinColumn = $this->projection->vinColumn();
+        $uuid = $this->ssoUuid($record);
 
-        if ($vin !== '' && $vinColumn !== null) {
-            $byVin = $unlinked->filter(fn (object $row): bool => $this->normalizeName((string) $row->{$vinColumn}) === $vin);
+        if ($uuid !== null && $this->storesSsoUuid()) {
+            $byUuid = $unlinked->filter(fn (object $row): bool => strtolower((string) $row->{self::SSO_UUID_COLUMN}) === $uuid);
 
-            if ($byVin->count() === 1) {
-                return $byVin->first();
+            if ($byUuid->count() === 1) {
+                return $byUuid->first();
             }
         }
+
+        $vin = $this->normalizeName((string) ($record['vin'] ?? ''));
 
         foreach ([[$this->nameColumn(), 'unit_number'], [$this->projection->callSignColumn(), 'call_sign']] as [$column, $field]) {
             $key = $this->normalizeName((string) ($record[$field] ?? ''));
@@ -453,6 +470,50 @@ class VehicleMirror extends CatalogMirror implements SeedsSso
         return $record;
     }
 
+    /**
+     * SSO's uuid for the record, lowercase, or null when it sends none (the
+     * login payload carries only id and name).
+     *
+     * @param  array<string, mixed>  $record
+     */
+    private function ssoUuid(array $record): ?string
+    {
+        $uuid = strtolower(trim((string) ($record['uuid'] ?? '')));
+
+        return $uuid === '' ? null : $uuid;
+    }
+
+    /**
+     * A delivery adopts a row by linking it only (CatalogMirror); the uuid is
+     * part of that link, not one of the agency's fields, so it is kept too.
+     *
+     * @param  array<string, mixed>  $record
+     */
+    private function keepSsoUuid(int $localCompanyId, array $record): void
+    {
+        $uuid = $this->ssoUuid($record);
+
+        if ($uuid !== null && $this->storesSsoUuid()) {
+            $this->scoped($localCompanyId)
+                ->where($this->ssoIdColumn(), (int) $record['id'])
+                ->update([self::SSO_UUID_COLUMN => $uuid]);
+        }
+    }
+
+    /**
+     * Whether the app ran the migration that adds `sso_vehicle_uuid`
+     * (published with the vehicles mirror since DEV-533). An app that has
+     * not yet keeps mirroring without it.
+     */
+    private function storesSsoUuid(): bool
+    {
+        return $this->storesSsoUuid ??= Schema::hasColumn($this->table(), self::SSO_UUID_COLUMN);
+    }
+
+    /**
+     * The VIN never matches a vehicle; it only vetoes a unit number or call
+     * sign match when both sides have one and they differ.
+     */
     private function vinDiffers(object $row, string $ssoVin): bool
     {
         $column = $this->projection->vinColumn();
@@ -583,62 +644,6 @@ class VehicleMirror extends CatalogMirror implements SeedsSso
         }
 
         return $children;
-    }
-
-    /**
-     * Cutover helper half: links by VIN where exactly one SSO row and one
-     * unlinked local row share it.
-     *
-     * @param  list<array<string, mixed>>  $records
-     * @return list<array{local_id: int, sso_id: int, name: string}>
-     */
-    private function linkByVin(int $localCompanyId, array $records): array
-    {
-        $column = $this->projection->vinColumn();
-
-        if ($column === null) {
-            return [];
-        }
-
-        $linked = $this->linkedMap($localCompanyId);
-        $ssoByVin = [];
-
-        foreach ($records as $record) {
-            $vin = $this->normalizeName((string) ($record['vin'] ?? ''));
-
-            if ($vin !== '' && ! isset($linked[(int) $record['id']])) {
-                $ssoByVin[$vin][] = (int) $record['id'];
-            }
-        }
-
-        $localByVin = [];
-
-        foreach ($this->scoped($localCompanyId)->whereNull($this->ssoIdColumn())->whereNotNull($column)->orderBy('id')->get(['id', $this->nameColumn().' as name', $column.' as vin']) as $row) {
-            $vin = $this->normalizeName((string) $row->vin);
-
-            if ($vin !== '') {
-                $localByVin[$vin][] = $row;
-            }
-        }
-
-        $result = [];
-
-        foreach ($ssoByVin as $vin => $ssoIds) {
-            $rows = $localByVin[$vin] ?? [];
-
-            if (count($ssoIds) !== 1 || count($rows) !== 1) {
-                continue;
-            }
-
-            $this->scoped($localCompanyId)
-                ->where('id', $rows[0]->id)
-                ->whereNull($this->ssoIdColumn())
-                ->update([$this->ssoIdColumn() => $ssoIds[0], self::LINK_PENDING_COLUMN => false, 'updated_at' => now()]);
-
-            $result[] = ['local_id' => (int) $rows[0]->id, 'sso_id' => $ssoIds[0], 'name' => (string) $rows[0]->name];
-        }
-
-        return $result;
     }
 
     /**

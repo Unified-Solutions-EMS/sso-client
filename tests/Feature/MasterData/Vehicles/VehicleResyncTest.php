@@ -79,25 +79,25 @@ class VehicleResyncTest extends VehiclesTestCase
         $this->assertSame(['Ford', 'Rig'], [$row->make, $row->category]);
     }
 
-    public function test_link_by_name_links_by_vin_first_then_unit_number(): void
+    public function test_link_by_name_links_by_unit_number_and_never_by_vin(): void
     {
-        $byVin = $this->localVehicle($this->companyId, 'Ambulance Seven', ['vin' => '1FDUF4HT5LDA12345']);
+        $sameVin = $this->localVehicle($this->companyId, 'Ambulance Seven', ['vin' => 'TESTVIN0000000001']);
         $byUnit = $this->localVehicle($this->companyId, 'e 2');
         $this->localVehicle($this->companyId, 'TRAILER-1');
 
         Http::fake(['sso.test/*' => Http::response($this->snapshot(70, [
-            $this->vehicleRecord(901, 'M-1', ['vin' => '1FDUF4HT5LDA12345']),
+            $this->vehicleRecord(901, 'M-1', ['vin' => 'TESTVIN0000000001']),
             $this->vehicleRecord(902, 'E-2'),
             $this->vehicleRecord(903, 'SSO-ONLY'),
         ]))]);
 
         $this->artisan('sso:resync-master-data', ['entity' => 'vehicles', '--link-by-name' => true])
-            ->expectsOutputToContain('linked 2, ambiguous 0, local only 1, SSO only 1')
+            ->expectsOutputToContain('linked 1, ambiguous 0, local only 2, SSO only 2')
             ->assertSuccessful();
 
-        $this->assertSame(901, (int) DB::table('vehicles')->find($byVin)->sso_vehicle_id);
-        $this->assertSame('Ambulance Seven', DB::table('vehicles')->find($byVin)->unit_number, 'linking changes no field');
+        $this->assertNull(DB::table('vehicles')->find($sameVin)->sso_vehicle_id, 'a shared VIN links nothing');
         $this->assertSame(902, (int) DB::table('vehicles')->find($byUnit)->sso_vehicle_id);
+        $this->assertSame('e 2', DB::table('vehicles')->find($byUnit)->unit_number, 'linking changes no field');
         $this->assertSame(3, DB::table('vehicles')->count());
     }
 

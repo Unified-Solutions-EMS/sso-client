@@ -60,7 +60,7 @@ return new class extends Migration
             // SSO's own updated_at (UTC) for the row, so a delayed webhook
             // delivery cannot overwrite a newer one.
             VehicleMirror::SSO_UPDATED_AT_COLUMN => fn (Blueprint $blueprint) => $blueprint->timestamp(VehicleMirror::SSO_UPDATED_AT_COLUMN)->nullable(),
-            // A row a webhook linked by VIN, unit number or call sign before
+            // A row a webhook linked by uuid, unit number or call sign before
             // this app pushed its vehicles to SSO; deliveries leave it alone
             // until the push, --link-by-name or a full resync confirms it.
             VehicleMirror::LINK_PENDING_COLUMN => fn (Blueprint $blueprint) => $blueprint->boolean(VehicleMirror::LINK_PENDING_COLUMN)->default(false),

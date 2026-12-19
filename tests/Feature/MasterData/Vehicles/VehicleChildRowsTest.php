@@ -140,6 +140,24 @@ class VehicleChildRowsTest extends VehiclesTestCase
         $this->assertNull(DB::table('dem_vehicle_cert_levels')->find($foreignLevel)->sso_crew_level_id, 'a child of another vehicle is never linked');
     }
 
+    public function test_push_keeps_the_projections_own_uuid_over_the_stored_sso_uuid(): void
+    {
+        config(['sso.master_data.vehicles' => false]);
+        $vehicle = $this->localVehicle($this->companyId, 'M-1', [
+            'uuid' => '00000000-0000-4000-8000-00000000000a',
+            'sso_vehicle_uuid' => '00000000-0000-4000-8000-00000000000b',
+        ]);
+
+        Http::fake(['sso.test/api/internal/companies/70/vehicles/import' => Http::response([
+            'created' => 0, 'matched' => 1, 'conflicts' => [], 'invalid' => [],
+            'mapping' => [(string) $vehicle => ['sso_id' => 901]],
+        ])]);
+
+        $this->artisan('sso:push-master-data', ['entity' => 'vehicles', '--company' => '70'])->assertSuccessful();
+
+        Http::assertSent(fn (Request $request): bool => $request['vehicles'][0]['uuid'] === '00000000-0000-4000-8000-00000000000a');
+    }
+
     /**
      * An app's push of its vehicles reaches the other apps as one
      * vehicle.batch_updated per 200 rows; each row and its crew levels and

@@ -24,6 +24,15 @@ class SsoSessionAction extends Model
      */
     public const ACTION_RELOAD_ROLES = 'reload_roles';
 
+    /**
+     * The person moved between a main agency and its training account in SSO
+     * (`user.company_switched`, DEV-423; payload `company_id`,
+     * `from_company_id` (local ids) and `switched_at`). Kept like
+     * reload_roles: every session still in the old account moves on its next
+     * page, once. One row per user; a newer switch replaces it.
+     */
+    public const ACTION_SWITCH_COMPANY = 'switch_company';
+
     protected $table = 'sso_session_actions';
 
     protected $fillable = [

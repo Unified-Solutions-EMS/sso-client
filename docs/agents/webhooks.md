@@ -11,7 +11,7 @@ Read when your task touches: `src/Http/SsoWebhookController.php`, any webhook ev
 - **Webhook / provisioning endpoint** — `POST /api/sso/provision` (`SsoWebhookController`), HMAC-verified
   in the controller, no CSRF/auth middleware. Handles `user.created/updated/deleted`,
   `company.updated/activated`, `user.company_role_changed`, `user.app_role_changed`, `user.staff_role_changed`,
-  `user.impersonation.started/ended`, `user.logged_out`, `trial.seed_data`, `trial.purge_data`,
+  `user.company_switched` (DEV-423, see `training-accounts.md`), `user.impersonation.started/ended`, `user.logged_out`, `trial.seed_data`, `trial.purge_data`,
   `cad.migrate_data`, `training.clone` (corrected 2026-11-30: names checked against the `match` in
   `src/Http/SsoWebhookController.php`; this list used to say `user.role.changed`, `user.app_role.changed`,
   `user.staff_role.changed` and `impersonation.started/ended`, which the controller does not handle). Unknown events ack `{"status":"ok","action":"ignored"}` with a 200 rather than 500,

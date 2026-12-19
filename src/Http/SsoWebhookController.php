@@ -74,6 +74,7 @@ class SsoWebhookController extends Controller
                 'user.company_role_changed' => $this->handleUserRoleChanged($request),
                 'user.app_role_changed' => $this->handleUserAppRoleChanged($request),
                 'user.staff_role_changed' => $this->handleUserStaffRoleChanged($request),
+                'user.company_switched' => $this->handleUserCompanySwitched($request),
                 'user.impersonation.started' => $this->handleImpersonationStarted($request),
                 'user.impersonation.ended' => $this->handleImpersonationEnded($request),
                 'user.logged_out' => $this->handleUserLoggedOut($request),
@@ -373,6 +374,91 @@ class SsoWebhookController extends Controller
         }
 
         return ['status' => 'ok', 'action' => 'user.staff_role_changed'];
+    }
+
+    /**
+     * The person used Switch to Training or Switch to Live (DEV-421 in SSO):
+     * `{user, company, from_company_id, switched_at}`. Their other sessions
+     * here (another browser, a phone) that still show the account they left
+     * move to the new one on their next page (EnforceSsoSessionActions,
+     * DEV-423). The session they switched from is moved by SSO's sign-in
+     * handshake, not by this.
+     *
+     * Nothing is queued for a person who has no access to the named company
+     * here (not a member in `company_user`): they stay where they are. A
+     * delivery older than the switch already queued is dropped, since
+     * deliveries can arrive out of order.
+     *
+     * @return array<string, mixed>
+     */
+    protected function handleUserCompanySwitched(Request $request): array
+    {
+        $action = 'user.company_switched';
+        $userData = (array) $request->input('user', []);
+        $companyData = (array) $request->input('company', []);
+
+        $user = $this->findUserBySsoId($userData['id'] ?? null, $userData['email'] ?? null);
+        $company = $this->isSsoId($companyData['id'] ?? null) ? $this->findCompanyBySsoId($companyData['id'], null) : null;
+
+        if (! $user || ! $company) {
+            return ['status' => 'ignored', 'action' => $action, 'reason' => 'unknown_user_or_company'];
+        }
+
+        if (! DB::table('company_user')->where('company_id', $company->id)->where('user_id', $user->id)->exists()) {
+            return ['status' => 'ignored', 'action' => $action, 'reason' => 'not_a_member'];
+        }
+
+        $fromSsoId = $request->input('from_company_id');
+        $from = $this->isSsoId($fromSsoId) ? $this->findCompanyBySsoId($fromSsoId, null) : null;
+
+        if (! $from || (string) $from->id === (string) $company->id) {
+            return ['status' => 'ignored', 'action' => $action, 'reason' => 'unknown_from_company'];
+        }
+
+        $switchedAt = $this->switchMoment($request->input('switched_at')) ?? $this->switchMoment($request->input('timestamp')) ?? now();
+
+        $existing = SsoSessionAction::query()
+            ->where('user_id', $user->id)
+            ->where('action', SsoSessionAction::ACTION_SWITCH_COMPANY)
+            ->get();
+
+        foreach ($existing as $row) {
+            $queuedAt = $this->switchMoment($row->payload['switched_at'] ?? null);
+
+            if ($queuedAt !== null && $queuedAt->greaterThan($switchedAt)) {
+                return ['status' => 'ignored', 'action' => $action, 'reason' => 'older_than_queued'];
+            }
+        }
+
+        if ($existing->isNotEmpty()) {
+            SsoSessionAction::query()->whereKey($existing->modelKeys())->delete();
+        }
+
+        SsoSessionAction::create([
+            'user_id' => $user->id,
+            'action' => SsoSessionAction::ACTION_SWITCH_COMPANY,
+            'payload' => [
+                'company_id' => $company->id,
+                'from_company_id' => $from->id,
+                'switched_at' => $switchedAt->format('Y-m-d\TH:i:s.uP'),
+            ],
+            'expires_at' => now()->addMinutes(max((int) config('session.lifetime', 120), 480)),
+        ]);
+
+        return ['status' => 'ok', 'action' => $action];
+    }
+
+    protected function switchMoment(mixed $value): ?Carbon
+    {
+        if (! is_string($value) || trim($value) === '') {
+            return null;
+        }
+
+        try {
+            return Carbon::parse($value);
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     /**

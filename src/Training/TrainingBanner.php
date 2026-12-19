@@ -21,7 +21,12 @@ class TrainingBanner
     {
         $agency = self::agencyName($company);
 
-        return $agency === null ? null : "Training account: {$agency}. Nothing here is a real call, patient or claim.";
+        return $agency === null ? null : self::sentence($agency);
+    }
+
+    public static function sentence(string $agency): string
+    {
+        return "Training account: {$agency}. Nothing here is a real call, patient or claim.";
     }
 
     /**

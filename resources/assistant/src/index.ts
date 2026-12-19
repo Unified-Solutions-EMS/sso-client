@@ -2761,6 +2761,11 @@ class AssistantWidget {
                 this.supportChanged();
             }
 
+            // The background reply is over, with its answer or without one: the two quiet minutes start now (DEV-570).
+            if (before?.working === true && this.support?.working !== true) {
+                this.armRatingIdle();
+            }
+
             this.applyUnseen(updates.unseen);
         } catch {
             /* asked again on the next round */
@@ -3387,7 +3392,9 @@ class AssistantWidget {
     /**
      * Whether the closing card may be shown: SSO and this app's component
      * both know the rating, the thread is unrated, someone (the Assistant or
-     * our team) has answered in it, and our team does not have it open.
+     * our team) has answered in it, our team does not have it open, and the
+     * Assistant is not still working on its reply in the background (DEV-570:
+     * "still working" is not the answer; the card waits for the real one).
      */
     private ratingEligible(): boolean {
         const id = this.conversation?.id;
@@ -3396,7 +3403,7 @@ class AssistantWidget {
             return false;
         }
 
-        if (this.support?.status === 'needs_teammate' || this.ratingSkipped() || this.awaitingUpdateAnswer()) {
+        if (this.support?.status === 'needs_teammate' || this.support?.working === true || this.ratingSkipped() || this.awaitingUpdateAnswer()) {
             return false;
         }
 
@@ -3503,6 +3510,7 @@ class AssistantWidget {
     /** Assistant-only: two quiet minutes after a reply bring the card. */
     private armRatingIdle(): void {
         this.stopRatingIdle();
+        this.ratingDue = false;
 
         if (this.support?.status === 'needs_teammate' || this.support?.status === 'resolved' || !this.ratingEligible()) {
             return;

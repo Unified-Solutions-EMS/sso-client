@@ -25,11 +25,23 @@ final readonly class AssistantActor
         public bool $impersonating = false,
         /** The website visitor's anonymous id (UUID); null for a signed-in member. */
         public ?string $visitorId = null,
+        /**
+         * SSO is replaying an Undo the person pressed: the call is the stored
+         * `undo` this app returned with an earlier write, not a request the
+         * model made. Only SSO sets it, from its own stored action; false
+         * from an older SSO that does not send it (DEV-672).
+         */
+        public bool $undoReplay = false,
     ) {}
 
     public static function visitor(string $visitorId): self
     {
         return new self(null, null, null, null, false, $visitorId);
+    }
+
+    public function isUndoReplay(): bool
+    {
+        return $this->undoReplay;
     }
 
     public function isVisitor(): bool

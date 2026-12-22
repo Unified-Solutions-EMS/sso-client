@@ -27,6 +27,7 @@ class ExecuteToolRequest extends FormRequest
             'sso_company_id' => ['required_without:visitor_id', 'integer'],
             'visitor_id' => ['required_without:sso_user_id', 'uuid'],
             'impersonating' => ['sometimes', 'boolean'],
+            'undo_replay' => ['sometimes', 'boolean'],
             'args' => ['sometimes', 'array'],
         ];
     }

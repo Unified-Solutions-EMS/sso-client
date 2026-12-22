@@ -27,9 +27,10 @@ class AssistantActorResolver
      * Null when this app has no local company or user for those ids (not
      * provisioned, or the user never signed in here). Throws
      * NotAMemberException when both exist but the user does not belong to
-     * the company, which is recorded as a security event.
+     * the company, which is recorded as a security event. `$undoReplay` is
+     * SSO's mark on the replay of a stored undo (AssistantActor::$undoReplay).
      */
-    public function resolve(int $ssoUserId, int $ssoCompanyId, bool $impersonating): ?AssistantActor
+    public function resolve(int $ssoUserId, int $ssoCompanyId, bool $impersonating, bool $undoReplay = false): ?AssistantActor
     {
         $company = $this->findBySsoId((string) config('metrics.company_model'), (string) config('metrics.company_sso_id_column', 'sso_company_id'), $ssoCompanyId);
         $user = $this->findBySsoId((string) config('metrics.user_model'), (string) config('metrics.user_sso_id_column', 'sso_id'), $ssoUserId);
@@ -48,7 +49,7 @@ class AssistantActorResolver
             throw new NotAMemberException;
         }
 
-        return new AssistantActor($ssoUserId, $ssoCompanyId, $user, $company, $impersonating);
+        return new AssistantActor($ssoUserId, $ssoCompanyId, $user, $company, $impersonating, undoReplay: $undoReplay);
     }
 
     /**

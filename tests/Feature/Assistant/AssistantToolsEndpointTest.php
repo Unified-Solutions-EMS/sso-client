@@ -145,6 +145,60 @@ class AssistantToolsEndpointTest extends AssistantTestCase
             ->assertJsonPath('content.removed', 77);
     }
 
+    public function test_an_undo_replay_is_marked_on_the_actor(): void
+    {
+        $provider = $this->bindProvider();
+        $this->seedMember();
+
+        $this->withToken('core-key')
+            ->postJson('/api/internal/assistant/tools/unassign_by_assignment', $this->identity(['undo_replay' => true, 'args' => ['assignment' => 77]]))
+            ->assertOk()
+            ->assertJsonPath('ok', true);
+
+        $this->assertTrue($provider->lastActor?->isUndoReplay());
+        $this->assertTrue($provider->preparedActor?->undoReplay);
+        $this->assertTrue($provider->undoActor?->isUndoReplay());
+    }
+
+    public function test_a_call_without_the_mark_is_not_an_undo_replay(): void
+    {
+        $provider = $this->bindProvider();
+        $this->seedMember();
+
+        // An older SSO sends no undo_replay at all.
+        $this->withToken('core-key')
+            ->postJson('/api/internal/assistant/tools/unassign_by_assignment', $this->identity(['args' => ['assignment' => 77]]))
+            ->assertOk();
+        $this->assertFalse($provider->undoActor?->isUndoReplay());
+
+        $this->withToken('core-key')
+            ->postJson('/api/internal/assistant/tools/find_shifts', $this->identity(['undo_replay' => false, 'args' => ['date' => '2026-11-01']]))
+            ->assertOk();
+        $this->assertFalse($provider->lastActor?->isUndoReplay());
+    }
+
+    public function test_the_mark_inside_the_tool_arguments_is_not_an_undo_replay(): void
+    {
+        $provider = $this->bindProvider();
+        $this->seedMember();
+
+        $this->withToken('core-key')
+            ->postJson('/api/internal/assistant/tools/unassign_by_assignment', $this->identity(['args' => ['assignment' => 77, 'undo_replay' => true]]))
+            ->assertOk();
+
+        $this->assertFalse($provider->undoActor?->isUndoReplay());
+    }
+
+    public function test_a_malformed_undo_mark_is_refused(): void
+    {
+        $this->bindProvider();
+        $this->seedMember();
+
+        $this->withToken('core-key')
+            ->postJson('/api/internal/assistant/tools/unassign_by_assignment', $this->identity(['undo_replay' => 'yes please', 'args' => ['assignment' => 77]]))
+            ->assertStatus(422);
+    }
+
     public function test_execute_confirm_path(): void
     {
         $this->bindProvider();

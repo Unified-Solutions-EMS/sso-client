@@ -2,6 +2,7 @@ import { ApiError, AssistantApi, type ReviewVerb } from './api';
 import { pendingChoices, renderChoice, setRowBusy, showRowError, stillNeedText } from './choice';
 import { BarAvoidance, SCROLLER_ATTRIBUTE, SCROLLER_PADDING_VAR } from './avoid';
 import { dayLabel, fileSize, h, icons, link, paragraphs, shortUrl, svg, timeLabel } from './dom';
+import { AppOpener } from './opener';
 import { BusyPoller, DRAFT_NAME_PREFIX, type FailedTurnHandlers, SlowTurnTimer, clearDraftIfSent, draftName, failedTurnError, isBusy, readDraft, renderFailedTurn, saveDraft, showRetryButtons } from './retry';
 import { type LiveConversation, type LiveMessage, type LiveMessageUpdate, type LiveTyping, SupportSocket, liveToMessage } from './realtime';
 import { RatingCard } from './rating';
@@ -521,6 +522,9 @@ class AssistantWidget {
 
     private avoidance: BarAvoidance;
 
+    /** The app's own Assistant button, when the page has one: it replaces the floating launcher. */
+    private opener: AppOpener;
+
     private badge!: HTMLSpanElement;
 
     private callout: HTMLElement | null = null;
@@ -678,6 +682,10 @@ class AssistantWidget {
             this.lifted = lifted;
             this.syncDock();
         });
+        this.opener = new AppOpener(this.host, {
+            toggle: () => this.setOpen(!this.open),
+            changed: () => this.syncTrigger(),
+        });
     }
 
     async boot(): Promise<void> {
@@ -701,9 +709,8 @@ class AssistantWidget {
 
         document.body.append(this.host);
         this.applyBootstrap(bootstrap);
-        this.launcher.hidden = false;
-        this.syncDock();
-        this.avoidance.start();
+        this.opener.start();
+        this.syncTrigger();
 
         let wasOpen = false;
 
@@ -838,10 +845,12 @@ class AssistantWidget {
         );
 
         this.root.append(this.callout);
+        this.opener.anchor(this.callout);
         window.requestAnimationFrame(() => this.callout?.classList.add('in'));
     }
 
     private hideCallout(): void {
+        this.opener.anchor(null);
         this.callout?.remove();
         this.callout = null;
         this.calloutKind = null;
@@ -1199,13 +1208,7 @@ class AssistantWidget {
         this.drawer.classList.toggle('open', open);
         this.scrim.classList.toggle('open', open);
         this.drawer.setAttribute('aria-hidden', open ? 'false' : 'true');
-        this.launcher.setAttribute('aria-expanded', open ? 'true' : 'false');
-        this.launcher.hidden = open;
-        this.syncDock();
-
-        if (this.booted) {
-            this.avoidance.setActive(!open);
-        }
+        this.syncTrigger();
 
         if (open) {
             this.threadOpened = true;
@@ -1238,12 +1241,50 @@ class AssistantWidget {
         if (open) {
             this.lastFocus = document.activeElement;
             this.scrollToEnd();
-            window.setTimeout(() => this.input.focus(), 50);
-        } else if (this.lastFocus instanceof HTMLElement && this.lastFocus.isConnected) {
+            window.setTimeout(() => {
+                // A second press of the app's button may have closed it again already.
+                if (this.open) {
+                    this.input.focus();
+                }
+            }, 50);
+        } else if (this.lastFocus instanceof HTMLElement && this.lastFocus.isConnected && !this.focusBelongsToOpener(this.lastFocus)) {
             this.lastFocus.focus();
         } else {
-            this.launcher.focus();
+            this.trigger().focus();
         }
+    }
+
+    /** What opens the Assistant on this page: the app's own button, else the floating launcher. */
+    private trigger(): HTMLElement {
+        return this.opener.current ?? this.launcher;
+    }
+
+    /** Opened from a callout, or by a click in a browser that does not focus buttons (Safari): focus goes back to the app's button. */
+    private focusBelongsToOpener(last: HTMLElement): boolean {
+        return this.opener.current !== null && (last === document.body || last === this.host);
+    }
+
+    /**
+     * Brings the page in line with what opens the Assistant now: the app's
+     * button when it has one (no launcher, no page padding, no bar
+     * avoidance), else the floating launcher while the drawer is closed.
+     */
+    private syncTrigger(): void {
+        const hasOpener = this.opener.current !== null;
+
+        this.launcher.setAttribute('aria-expanded', this.open ? 'true' : 'false');
+        this.launcher.hidden = this.open || !this.booted || hasOpener;
+        this.opener.setExpanded(this.open);
+        this.syncDock();
+
+        if (hasOpener) {
+            this.avoidance.stop();
+        } else if (this.booted) {
+            this.avoidance.setActive(!this.open);
+        }
+
+        this.renderBadge();
+        this.opener.anchor(this.callout);
     }
 
     private renderMessages(): void {
@@ -2887,7 +2928,8 @@ class AssistantWidget {
     /**
      * The launcher badge: the number of unseen messages from our team when
      * SSO sends the list, else the first-run badge, else the older "a reply
-     * came in" mark. Hidden while the drawer is open.
+     * came in" mark. Hidden while the drawer is open. The app's own button
+     * carries the same count when the page has one.
      */
     private renderBadge(): void {
         const unseen = this.visibleUnseen().length;
@@ -2904,6 +2946,8 @@ class AssistantWidget {
         } else {
             this.badge.hidden = true;
         }
+
+        this.opener.setCount(this.badge.hidden || this.open ? null : this.badge.textContent);
     }
 
     /**
@@ -2994,6 +3038,7 @@ class AssistantWidget {
         });
         this.calloutKind = 'team';
         this.root.append(this.callout);
+        this.opener.anchor(this.callout);
 
         if (wasShowing) {
             this.callout.classList.add('in');
@@ -3010,7 +3055,7 @@ class AssistantWidget {
 
         this.hideCallout();
         this.renderCorner();
-        this.launcher.focus();
+        this.trigger().focus();
     }
 
     /** "View reply": opens the drawer on that conversation; reading it there is what clears it. */
@@ -3755,10 +3800,11 @@ class AssistantWidget {
      * padding inline (safe-area insets); that value is carried in the variable.
      * The drawer hides the launcher, so an open drawer needs none; and when the
      * launcher has been lifted over a pinned bar the bar already keeps it off
-     * the content, so the padding is dropped too ("lifted").
+     * the content, so the padding is dropped too ("lifted"). With the app's own
+     * button there is no launcher, so nothing is set.
      */
     private syncDock(): void {
-        const docked = this.booted && !this.open;
+        const docked = this.booted && !this.open && this.opener.current === null;
         const html = document.documentElement;
 
         if (docked) {

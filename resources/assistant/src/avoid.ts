@@ -58,6 +58,8 @@ export class BarAvoidance {
 
     private active = false;
 
+    private started = false;
+
     private timers: Record<'resize' | 'scroll' | 'mutation', number | null> = { resize: null, scroll: null, mutation: null };
 
     private observer: MutationObserver | null = null;
@@ -69,6 +71,7 @@ export class BarAvoidance {
 
     start(): void {
         this.active = true;
+        this.started = true;
 
         window.addEventListener('resize', () => this.schedule('resize', RESIZE_MS), { passive: true });
         window.addEventListener('scroll', () => this.schedule('scroll', SCROLL_MS), { passive: true, capture: true });
@@ -89,6 +92,12 @@ export class BarAvoidance {
 
     /** The drawer hides the launcher: nothing to lift while it is open. */
     setActive(active: boolean): void {
+        if (active && !this.started) {
+            this.start();
+
+            return;
+        }
+
         this.active = active;
 
         if (active) {
@@ -96,6 +105,14 @@ export class BarAvoidance {
         } else {
             this.cancelAll();
         }
+    }
+
+    /** The app has its own button, so there is no launcher: leaves the page with none of our marks. */
+    stop(): void {
+        this.setActive(false);
+        this.apply(0);
+        this.host.style.removeProperty('--ua-lift');
+        this.unmarkScroller();
     }
 
     measure(): void {
@@ -136,17 +153,19 @@ export class BarAvoidance {
             return;
         }
 
-        if (this.scroller) {
-            this.scroller.removeAttribute(SCROLLER_ATTRIBUTE);
-            this.scroller.style.removeProperty(SCROLLER_PADDING_VAR);
-        }
-
+        this.unmarkScroller();
         this.scroller = scroller;
 
         const own = parseFloat(getComputedStyle(scroller).paddingBottom);
 
         scroller.style.setProperty(SCROLLER_PADDING_VAR, `${Number.isFinite(own) ? own : 0}px`);
         scroller.setAttribute(SCROLLER_ATTRIBUTE, '');
+    }
+
+    private unmarkScroller(): void {
+        this.scroller?.removeAttribute(SCROLLER_ATTRIBUTE);
+        this.scroller?.style.removeProperty(SCROLLER_PADDING_VAR);
+        this.scroller = null;
     }
 
     /**

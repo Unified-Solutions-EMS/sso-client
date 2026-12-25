@@ -123,6 +123,16 @@ p + p { margin-top: 0.5em; }
   border: 8px solid transparent; border-top-color: rgb(var(--ua-surface-raised)); border-bottom: 0;
 }
 .callout::before { border-top-color: rgb(var(--ua-border)); margin-top: 1px; }
+/* Pointing at the app's own button instead (opener.ts sets the place and --ua-arrow): below it, or above it with .above */
+.callout.anchored { right: auto; transform: translateY(-8px); }
+.callout.anchored.above { transform: translateY(8px); }
+.callout.anchored.in { transform: none; }
+.callout.anchored::after, .callout.anchored::before { right: auto; left: calc(var(--ua-arrow, 50%) - 8px); }
+.callout.anchored:not(.above)::after, .callout.anchored:not(.above)::before {
+  top: auto; bottom: 100%; margin-top: 0;
+  border: 8px solid transparent; border-top: 0; border-bottom-color: rgb(var(--ua-surface-raised));
+}
+.callout.anchored:not(.above)::before { border-bottom-color: rgb(var(--ua-border)); margin-bottom: 1px; }
 .callout-head { display: flex; align-items: flex-start; gap: 8px; }
 .callout-title { flex: 1; min-width: 0; font-size: 14px; font-weight: 600; line-height: 1.35; padding-top: 4px; }
 .callout .dismiss { flex: none; width: 28px; height: 28px; margin: -4px -6px 0 0; }

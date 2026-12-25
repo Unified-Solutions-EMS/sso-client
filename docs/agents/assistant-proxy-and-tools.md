@@ -48,7 +48,7 @@ Read when your task touches: `src/Assistant/**`, `AssistantToolProvider`, `Assis
      `'proxy' => false` and serves the same paths in-process.
   3. **This app's tools for SSO.** `GET /api/internal/assistant/tools?sso_user_id&sso_company_id&impersonating[&include_hidden=1]`
      → `{app, tools: [{name, kind, definition}]}` and `POST /api/internal/assistant/tools/{name}`
-     `{sso_user_id, sso_company_id, impersonating, args}` → the tool's result, both behind
+     `{sso_user_id, sso_company_id, impersonating, undo_replay, args}` → the tool's result, both behind
      `ValidateCoreApiKey`. Implement `Contracts\AssistantToolProvider::tools(AssistantActor): list<AssistantTool>`
      and bind it (`$this->app->bind(AssistantToolProvider::class, \App\Assistant\CrewAssistantTools::class)`
      or `'tool_provider' => FQCN` in config). Nothing bound → `{app, tools: []}` (normal answer: SSO's own
@@ -65,7 +65,7 @@ Read when your task touches: `src/Assistant/**`, `AssistantToolProvider`, `Assis
      - **Visitor actors (public website):** `GET tools?visitor_id=` / `POST tools/{name} {visitor_id, args}`
        (`visitor_id` a UUID, `required_without:sso_user_id`; the sso ids become `required_without:visitor_id`)
        build `AssistantActor::visitor($id)`: `isVisitor()` true, `visitorId` set, `user`, `company`,
-       `ssoUserId`, `ssoCompanyId` null, `impersonating` false. Nobody is signed in, no
+       `ssoUserId`, `ssoCompanyId` null, `impersonating` and `undoReplay` false. Nobody is signed in, no
        `selected_company_id` is set and the provider's `prepare()` is not called. Only tools implementing
        `Assistant\VisitorAssistantTool` (marker interface extending `AssistantTool`) are listed for a visitor;
        calling any other tool as a visitor answers `failed('Sign in to do that.')` without running it, so
@@ -91,6 +91,17 @@ Read when your task touches: `src/Assistant/**`, `AssistantToolProvider`, `Assis
        extending `AssistantTool`). Hidden tools are left out of the catalog unless `?include_hidden=1` and
        are always executable, which is how SSO replays a stored `undo` call. Use them for reverse
        operations the model should not pick itself (`unassign_by_assignment_id`).
+     - **Undo replays are marked (DEV-672).** When a person presses **Undo**, SSO replays the stored
+       `undo` call with `undo_replay: 1` in the body (next to `impersonating`, outside `args`); every
+       other call carries `undo_replay: 0`. The package puts it on the actor as
+       `$actor->undoReplay` / `$actor->isUndoReplay()`. Only SSO sets it, from its own stored action:
+       the model's arguments never reach it (an `undo_replay` key inside `args` is just an argument),
+       and the widget cannot send it (the proxy has no route that forwards it). Mixed versions: an older
+       SSO sends nothing and an older package drops the key, so the actor reads `false`, which is the
+       ordinary model behavior. Use it only where an undo stored before a change must still be read the
+       way it was saved (CAD's `UnitLookup` reads a bare number as the internal unit number on a
+       replay, because Undo chips issued before DEV-668 carry one); never to skip a permission check.
+       A non-boolean value is a 422.
      - **Never log `args`** (may carry PHI). The wire format: ok → `{ok: true, content, summary, undo}`;
        confirm → `{ok: false, needs_confirmation: true, question, content}`; failed → `{ok: false, message}`;
        unknown tool / not a member → 404 `{ok: false, message}`; malformed body → 422.

@@ -111,6 +111,7 @@ class AssistantToolsController extends Controller
                     (int) $request->integer('sso_user_id'),
                     (int) $request->integer('sso_company_id'),
                     $request->boolean('impersonating'),
+                    $request->boolean('undo_replay'),
                 );
             } catch (NotAMemberException) {
                 return $this->notAMember();

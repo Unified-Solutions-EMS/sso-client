@@ -2,7 +2,7 @@
 
 Moved verbatim from this repo's `CLAUDE.md` on 2026-11-30. Covers: The opening of the Unified Assistant section (what the package gives every app) and the drawer widget itself: bundle origin, launcher layout, pinned-bar avoidance, handoff, threads, first-run callout, walkthrough, host-page event, feedback survey, rating, review rows, unanswered messages, background file reads. Parts 2 and 3 of the same section are in `assistant-our-team.md` and `assistant-proxy-and-tools.md`.
 
-Read when your task touches: `resources/assistant/**`, `dist/assistant.js`, `<x-unified-assistant />`, `AssistantWidgetController`, `routes/assistant.php`, launcher, drawer, callout, walkthrough, tour, rating, "Did I handle that correctly?", uploads in the drawer.
+Read when your task touches: `resources/assistant/**`, `dist/assistant.js`, `<x-unified-assistant />`, `AssistantWidgetController`, `routes/assistant.php`, launcher, `data-unified-assistant-opener`, drawer, callout, walkthrough, tour, rating, "Did I handle that correctly?", uploads in the drawer.
 
 ---
 
@@ -69,6 +69,43 @@ Read when your task touches: `resources/assistant/**`, `dist/assistant.js`, `<x-
      a bar: the default stays and nothing is logged. Verified headless at 1280 and 390 (2026-11-19):
      launcher at 20/20 (16/16 at 390), dock padding 90px / 70px, and against a 64px fixed bar the
      launcher's bottom edge sits 12px above it.
+     **An app's own button instead of the launcher (DEV-746, 2026-12-25; CAD first, James: the floating
+     button covered working space).** `src/opener.ts` (`AppOpener`). When the page holds an element with
+     `data-unified-assistant-opener`, that element opens the Assistant and there is no floating launcher, no
+     page padding (`html[data-unified-assistant]` and `data-unified-assistant-scroller` are not set) and no
+     bar avoidance (`--ua-lift` unset, nothing measured). A page with no such element is exactly as described
+     above.
+     ```html
+     <button type="button" hidden data-unified-assistant-opener>
+         Assistant
+         <span hidden data-unified-assistant-badge></span>
+     </button>
+     ```
+     - **The app** ships it `hidden`, names it "Assistant" (`aria-label` on an icon) and styles it, including
+       `aria-expanded="true"` and `data-unread`. One per page: the first in the document counts. No click
+       handler, and nothing for React to pass for the attributes below (React leaves alone what it never set).
+       To keep the bar from moving when the button appears, reserve its space on a wrapper.
+     - **The widget** removes `hidden` once bootstrap says the Assistant is on for the person (never for
+       `enabled: false`, a 204, or a widget that did not load), and sets `aria-haspopup="dialog"`,
+       `aria-controls` (the `<unified-assistant>` host, which gets that id; an id inside the shadow root cannot
+       be referenced) and `aria-expanded`. A click opens the drawer, the next one closes it; closing puts focus
+       back on the button. The drawer lies over the right 420px of the page (all of it on a phone), so a button
+       under it can only be pressed again with the keyboard; keep the button left of that if a second click matters.
+     - **Count:** the text the launcher's badge would show (unread replies, "9+", or the first-run "1") goes
+       in `data-unread` and in the child marked `data-unified-assistant-badge`, whose `hidden` the widget
+       toggles; without such a child the widget appends its own small blue one. The badge is `aria-hidden`, so
+       the button's name stays "Assistant". No count while the drawer is open.
+     - **Callouts** (first-run and our team's) sit 14px under the button with the arrow at its middle, kept
+       16px inside the screen (full width under 640px); above it when the button is in the lower half of the
+       screen. They follow resize, scroll and page changes, and wait while the button has no box or is out of view.
+     - **Late and replaced buttons:** a `MutationObserver` on the document finds one drawn after the widget
+       started and the new one after an Inertia page change (drawer state, count and callout carry over).
+       When the last one leaves the page the floating launcher comes back, so a screen without the app's bar
+       needs its own opener if the launcher is unwanted there. An opener inside a hidden parent still counts.
+     - It needs the widget from this version on: an older bundle leaves the button hidden and draws the
+       launcher, so the app and SSO may ship in either order.
+     Tests: `widget-opener.test.ts`, `widget-opener-late.test.ts` (also the page without one),
+     `widget-opener-disabled.test.ts`.
      **Handoff:** when the Assistant cannot finish, its reply carries `handoff: {question}`. With our team
      behind the Assistant (`support.enabled`) the card offers **Talk to our team** (below). Without it the
      card reads "I can't do that one, but our team can help.", quotes the question, and offers a **Copy**

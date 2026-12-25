@@ -11,6 +11,10 @@ const PROBE_STEP = 40;
 const BAR_BAND = 200;
 /** A lift this large is a full-screen layer, not a bar: leave the defaults. */
 const MAX_LIFT_RATIO = 0.4;
+/** An app shell's own navigation row; see `shellNavTop`. */
+const NAV_SELECTOR = 'nav, [role="navigation"]';
+/** Rounding slack when a shell's last row is compared with the viewport bottom. */
+const EDGE_SLACK = 2;
 const RESIZE_MS = 150;
 const SCROLL_MS = 150;
 const MUTATION_MS = 250;
@@ -40,6 +44,17 @@ function bodyScrolls(): boolean {
     });
 }
 
+/** The lift that puts the launcher GAP px above `top`, or null when that is a full-screen layer and not a bar. */
+function liftOver(top: number | null, viewportHeight: number): number | null {
+    if (top === null) {
+        return null;
+    }
+
+    const bottom = Math.round(viewportHeight - top + GAP);
+
+    return bottom <= viewportHeight * MAX_LIFT_RATIO ? Math.max(0, bottom - launcherBox().inset) : null;
+}
+
 function launcherBox(): { size: number; inset: number } {
     return window.matchMedia?.(SMALL_QUERY).matches ? LAUNCHER_SMALL : LAUNCHER;
 }
@@ -50,6 +65,8 @@ function launcherBox(): { size: number; inset: number } {
  * page's own bottom padding only helps content that scrolls; a pinned bar
  * needs the launcher lifted above it. The launcher (plus the first-run callout
  * above it) follows `--ua-lift`, set on the host so every child inherits it.
+ * The same goes for a phone shell's bottom navigation that is not pinned but
+ * simply the last row of a page that does not scroll (CAD).
  */
 export class BarAvoidance {
     private lifted = false;
@@ -110,7 +127,7 @@ export class BarAvoidance {
     /** The app has its own button, so there is no launcher: leaves the page with none of our marks. */
     stop(): void {
         this.setActive(false);
-        this.apply(0);
+        this.apply(0, false);
         this.host.style.removeProperty('--ua-lift');
         this.unmarkScroller();
     }
@@ -122,19 +139,10 @@ export class BarAvoidance {
 
         const viewportWidth = document.documentElement.clientWidth;
         const viewportHeight = window.innerHeight;
-        const barTop = this.findBarTop(viewportWidth, viewportHeight);
-        const { inset } = launcherBox();
-        let lift = 0;
+        const pinned = liftOver(this.findBarTop(viewportWidth, viewportHeight), viewportHeight) ?? 0;
+        const shellNav = liftOver(this.shellNavTop(viewportWidth, viewportHeight), viewportHeight) ?? 0;
 
-        if (barTop !== null) {
-            const bottom = Math.round(viewportHeight - barTop + GAP);
-
-            if (bottom <= viewportHeight * MAX_LIFT_RATIO) {
-                lift = Math.max(0, bottom - inset);
-            }
-        }
-
-        this.apply(lift);
+        this.apply(Math.max(pinned, shellNav), pinned > 0);
         this.markScroller(viewportWidth, viewportHeight);
     }
 
@@ -207,10 +215,13 @@ export class BarAvoidance {
         return main instanceof HTMLElement && isScroller(main) ? main : document.body;
     }
 
-    private apply(lift: number): void {
+    /**
+     * `lifted` drops the page padding, which is right over a pinned bar only.
+     * A page above a shell navigation row ends where that row starts, so its
+     * last buttons still need the padding to scroll clear of the launcher.
+     */
+    private apply(lift: number, lifted: boolean): void {
         this.host.style.setProperty('--ua-lift', `${lift}px`);
-
-        const lifted = lift > 0;
 
         if (lifted !== this.lifted) {
             this.lifted = lifted;
@@ -262,6 +273,47 @@ export class BarAvoidance {
         }
 
         return top;
+    }
+
+    /**
+     * The top of a navigation row that ends the app shell: the body does not
+     * scroll, nothing above the row in the tree does, and it reaches the
+     * viewport bottom. Only when it is what the person sees there: under a
+     * window or scrim it needs no room.
+     */
+    private shellNavTop(viewportWidth: number, viewportHeight: number): number | null {
+        if (bodyScrolls()) {
+            return null;
+        }
+
+        for (const [x, y] of this.probePoints(viewportWidth, viewportHeight)) {
+            const nav = document
+                .elementsFromPoint(x, y)
+                .find((element) => this.isForeign(element))
+                ?.closest(NAV_SELECTOR);
+
+            if (!nav || this.isInsideScroller(nav)) {
+                continue;
+            }
+
+            const rect = nav.getBoundingClientRect();
+
+            if (rect.height > 0 && rect.bottom >= viewportHeight - EDGE_SLACK) {
+                return rect.top;
+            }
+        }
+
+        return null;
+    }
+
+    private isInsideScroller(element: Element): boolean {
+        for (let node = element.parentElement; node && node !== document.body; node = node.parentElement) {
+            if (isScroller(node)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

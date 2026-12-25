@@ -69,6 +69,15 @@ Read when your task touches: `resources/assistant/**`, `dist/assistant.js`, `<x-
      a bar: the default stays and nothing is logged. Verified headless at 1280 and 390 (2026-11-19):
      launcher at 20/20 (16/16 at 390), dock padding 90px / 70px, and against a 64px fixed bar the
      launcher's bottom edge sits 12px above it.
+     **In-flow bottom navigation (DEV-748):** a phone shell can also end in a `<nav>` that is not pinned at
+     all, just the last flex row of a body that does not scroll (CAD's React shell, `position: relative`).
+     The pinned walk never sees it, so the launcher sat on the bar's last item (More). `shellNavTop()`
+     counts a `nav` / `role="navigation"` when the body does not scroll, no ancestor scrolls, the row reaches
+     the viewport bottom, and it is the topmost page element under the launcher's corner (a window over it
+     cancels it). The launcher lifts 12px above it as for a pinned bar, but the attribute stays `docked`:
+     the page ends where the row starts, so its last buttons still need the padding to scroll clear.
+     The larger of the two lifts wins, so a tall sheet opened above the row does not drop the launcher
+     back onto it. A plain `div` or `footer` row is not counted; mark up a bottom bar as a `nav`.
      **An app's own button instead of the launcher (DEV-746, 2026-12-25; CAD first, James: the floating
      button covered working space).** `src/opener.ts` (`AppOpener`). When the page holds an element with
      `data-unified-assistant-opener`, that element opens the Assistant and there is no floating launcher, no

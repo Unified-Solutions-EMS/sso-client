@@ -143,12 +143,17 @@ class SsoCallbackController extends Controller
             // Log in locally
             Auth::login($user, true);
 
-            // This sign-in is newer than any "signed out of SSO" instruction
-            // still waiting for this person here; applying one now would sign
-            // them straight out again and lose where they were going.
+            // A dated "signed out of SSO" instruction stays for the person's
+            // other sessions; the sign-in time stamped below is what keeps it
+            // from ending this one (DEV-788). One with no date cannot be
+            // compared, so it goes now: applying it would sign this person
+            // straight out again and lose where they were going.
             SsoSessionAction::query()
                 ->where('user_id', $user->id)
                 ->where('action', SsoSessionAction::ACTION_FORCE_LOGOUT)
+                ->get()
+                ->filter(static fn (SsoSessionAction $action): bool => ! strtotime((string) ($action->payload['issued_at'] ?? '')))
+                ->each
                 ->delete();
             $request->session()->put(EnforceSsoSessionActions::SESSION_SIGNED_IN_AT, now()->getTimestamp());
 
@@ -170,6 +175,12 @@ class SsoCallbackController extends Controller
 
             if ($company) {
                 $this->sessionState->storeSelectedCompanyId($company->id);
+            } else {
+                // SSO's selected agency is not one this person can use here.
+                // A session kept from an earlier sign-in must not go on
+                // showing the agency it had: it starts as a first sign-in
+                // does, with none selected (DEV-788).
+                $this->forgetSelectedCompany($request);
             }
 
             // Staff behind an impersonated sign-in (SSO sends null otherwise,
@@ -206,6 +217,21 @@ class SsoCallbackController extends Controller
             ]);
 
             return $this->failCallback('Sign in failed. Please try again.', $e);
+        }
+    }
+
+    protected function forgetSelectedCompany(Request $request): void
+    {
+        $previousCompanyId = $this->sessionState->getSelectedCompanyId();
+
+        if ($previousCompanyId === null) {
+            return;
+        }
+
+        $request->session()->forget(SsoSessionState::KEY_SELECTED_COMPANY_ID);
+
+        if ((string) $request->session()->get('impersonated_company_id') === (string) $previousCompanyId) {
+            $request->session()->forget('impersonated_company_id');
         }
     }
 

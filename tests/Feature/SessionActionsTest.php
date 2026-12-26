@@ -94,7 +94,55 @@ class SessionActionsTest extends MasterDataTestCase
             ->assertOk();
 
         $this->assertAuthenticatedAs($user);
-        $this->assertSame(0, SsoSessionAction::query()->count());
+        $this->assertSame(1, SsoSessionAction::query()->count(), 'A dated sign-out stays for the person\'s other sessions.');
+    }
+
+    public function test_one_dated_sign_out_ends_every_session_signed_in_before_it(): void
+    {
+        $user = $this->probeUser();
+        SsoSessionAction::create([
+            'user_id' => $user->id,
+            'action' => SsoSessionAction::ACTION_FORCE_LOGOUT,
+            'payload' => ['reason' => 'sso_logout', 'issued_at' => now()->toIso8601String()],
+            'expires_at' => now()->addHours(8),
+        ]);
+
+        foreach ([now()->subMinutes(30), now()->subHours(3)] as $signedInAt) {
+            $this->flushSession();
+
+            $this->actingAs($user)
+                ->withSession([EnforceSsoSessionActions::SESSION_SIGNED_IN_AT => $signedInAt->getTimestamp()])
+                ->get('/probe')
+                ->assertRedirect('/auth/sso/redirect?intended='.urlencode(url('/probe')));
+
+            $this->assertGuest();
+        }
+
+        $this->flushSession();
+
+        $this->actingAs($user)
+            ->withSession([EnforceSsoSessionActions::SESSION_SIGNED_IN_AT => now()->addMinute()->getTimestamp()])
+            ->get('/probe')
+            ->assertOk();
+
+        $this->assertAuthenticatedAs($user);
+        $this->assertSame(1, SsoSessionAction::query()->count());
+    }
+
+    public function test_a_dated_sign_out_ends_a_session_with_no_sign_in_time_and_is_kept(): void
+    {
+        $user = $this->probeUser();
+        SsoSessionAction::create([
+            'user_id' => $user->id,
+            'action' => SsoSessionAction::ACTION_FORCE_LOGOUT,
+            'payload' => ['reason' => 'sso_logout', 'issued_at' => now()->subMinute()->toIso8601String()],
+            'expires_at' => now()->addHours(8),
+        ]);
+
+        $this->actingAs($user)->get('/probe')->assertRedirect('/auth/sso/redirect?intended='.urlencode(url('/probe')));
+
+        $this->assertGuest();
+        $this->assertSame(1, SsoSessionAction::query()->count());
     }
 
     public function test_a_sign_out_issued_after_this_sign_in_still_applies(): void

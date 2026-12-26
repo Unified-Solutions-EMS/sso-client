@@ -134,4 +134,39 @@ class DeviceRevokedWebhookTest extends MasterDataTestCase
         $this->assertSame(1, DB::table('sessions')->count());
         $this->assertSame(0, SsoSessionAction::query()->count());
     }
+
+    public function test_a_dated_sign_out_from_sso_is_kept_as_long_as_a_session_can_live(): void
+    {
+        $user = $this->makeUser('601');
+        config(['session.lifetime' => 120]);
+
+        $this->postWebhook('user.logged_out', [
+            'user' => ['id' => 601],
+            'timestamp' => '2026-12-26T10:00:05+00:00',
+            'logged_out_at' => '2026-12-26T10:00:00+00:00',
+        ])->assertOk();
+
+        $action = SsoSessionAction::query()->where('user_id', $user)->sole();
+
+        $this->assertSame('2026-12-26T10:00:00+00:00', $action->payload['issued_at']);
+        $this->assertTrue($action->expires_at->greaterThan(now()->addMinutes(470)));
+    }
+
+    public function test_a_sign_out_with_no_date_still_expires_after_fifteen_minutes(): void
+    {
+        $user = $this->makeUser('602');
+
+        $body = json_encode(['event' => 'user.logged_out', 'user' => ['id' => 602], 'logged_out_at' => 'not a date']);
+
+        $this->call('POST', '/api/sso/provision', [], [], [], [
+            'HTTP_X-SSO-Signature' => hash_hmac('sha256', $body, 'whsec'),
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_ACCEPT' => 'application/json',
+        ], $body)->assertOk();
+
+        $action = SsoSessionAction::query()->where('user_id', $user)->sole();
+
+        $this->assertArrayNotHasKey('issued_at', $action->payload);
+        $this->assertTrue($action->expires_at->lessThanOrEqualTo(now()->addMinutes(15)));
+    }
 }

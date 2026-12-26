@@ -19,6 +19,24 @@ Read when your task touches: `EnforceSsoSessionActions`, `sso_session_actions`, 
   which also lost the intended URL because `sso.server_url` is unset there, so a second OAuth trip landed
   on the dashboard 10-15 s later. The fallback now reads `sso.server_url` then `sso.base_url`, and with
   neither sends the person back through the SSO redirect route with `intended` set.
+  **One sign-out ends every session the person had, not only the first to see it (DEV-788, 2026-12-26).**
+  A `force_logout` row that carries a date (`payload.issued_at`) is no longer deleted when a session
+  applies it, and the callback no longer deletes it: it lives until `expires_at` and each session decides
+  from its own `SESSION_SIGNED_IN_AT`. A session signed in before it ends (so does one with no stamp); a
+  session signed in after it stays. Before, the first session used the row up, so a second session of the
+  same app (stable and beta share the table; another browser or device) stayed signed in on the agency the
+  person had left. Because the sign-in time now protects new sessions, a dated `user.logged_out` row
+  expires after `max(session.lifetime, 480)` minutes instead of 15. The date is `logged_out_at` when SSO
+  sends it, else the delivery's `timestamp` (the time it was sent, which can be later than the sign-out:
+  a session started in between is sent back through SSO once). A row with no usable date
+  (`impersonation.ended`, `device.revoked`, an old SSO) keeps the earlier behavior: the first session that
+  sees it ends and deletes it, the callback deletes it, and an undated `user.logged_out` row still expires
+  after 15 minutes.
+  **A sign-in with no usable agency does not keep the agency the session had (DEV-788).** When the
+  synchronizer returns no company (SSO's selected agency has no role in this app and the person belongs
+  to more than one), the callback forgets `selected_company_id` (and a matching
+  `impersonated_company_id`), so the session starts as a first sign-in does instead of going on showing
+  the earlier agency.
   **A forced sign-out ends this app's session only; it never goes to SSO's `/auth/logout` (2026-11-28).**
   The instruction comes from SSO, where the sign-out has already happened and every app has been told. The
   middleware used to send the browser to `{sso}/auth/logout` anyway, which ended whatever SSO session the

@@ -26,6 +26,10 @@ Read when your task touches: `src/Http/SsoWebhookController.php`, any webhook ev
   leaves it alone, an explicit null clears it. **`training.clone`** copies a main agency's setup into its
   training account by the app's allow list after SSO confirms the link (fail closed); `not_supported` when
   the app binds no cloner. Payload, answers and the two SSO endpoints it relies on: `training-accounts.md`.
+  **`user.logged_out`** `{user:{id}, logged_out_at?}` queues a `force_logout` session action dated with
+  `logged_out_at` (or the delivery `timestamp` when SSO does not send it). The dated row is kept for
+  `max(session.lifetime, 480)` minutes so every session signed in before it ends (DEV-788); see
+  `sessions-and-security.md`.
   **`device.revoked`** `{company:{id}, user:{id}, device:{id}}` ends the named user's sessions in this
   app: on the database session driver it deletes that user's `sessions` rows (which carry the OAuth
   tokens), and on every driver it queues a `force_logout` session action so a request already past the

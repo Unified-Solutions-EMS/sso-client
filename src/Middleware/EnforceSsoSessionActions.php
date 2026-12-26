@@ -101,13 +101,30 @@ class EnforceSsoSessionActions
             }
 
             if ($action->action === SsoSessionAction::ACTION_FORCE_LOGOUT) {
-                // A sign-out SSO issued before this session was signed in is
-                // about an earlier session; this one is newer and stays.
                 $issuedAt = strtotime((string) ($action->payload['issued_at'] ?? '')) ?: null;
-                if ($issuedAt === null || $signedInAt === 0 || $issuedAt >= $signedInAt) {
+
+                if ($issuedAt === null) {
+                    // Nothing to compare a sign-in time with, so the first
+                    // session that sees it ends and uses it up.
+                    $forceLogout = true;
+                    $action->delete();
+
+                    continue;
+                }
+
+                // A dated sign-out is kept until it expires and every session
+                // decides from its own sign-in time (DEV-788): one signed in
+                // before it ends, one signed in after it stays. Deleting it
+                // here left the person's other sessions (the beta address,
+                // another browser) signed in on the agency they had left.
+                if ($signedInAt === 0 || $issuedAt >= $signedInAt) {
                     $forceLogout = true;
                 }
-            } elseif ($action->action === SsoSessionAction::ACTION_SET_COMPANY) {
+
+                continue;
+            }
+
+            if ($action->action === SsoSessionAction::ACTION_SET_COMPANY) {
                 $setCompanyId = (int) ($action->payload['company_id'] ?? 0);
             }
 

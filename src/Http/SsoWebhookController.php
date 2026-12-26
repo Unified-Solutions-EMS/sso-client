@@ -543,10 +543,31 @@ class SsoWebhookController extends Controller
             return ['status' => 'ok', 'action' => 'user.logged_out', 'skipped' => true];
         }
 
-        // Deliveries can arrive late. The action carries SSO's own timestamp
-        // so the middleware applies it only to a session signed in before the
-        // sign-out, never to the one the person started afterwards.
-        $this->queueForceLogout($user, 'sso_logout', now()->addMinutes(15), (string) $request->input('timestamp', ''));
+        // Deliveries can arrive late. The action carries SSO's own time for
+        // the sign-out (`logged_out_at` when SSO sends it, else the time the
+        // delivery was sent) so the middleware applies it only to sessions
+        // signed in before it, never to one the person started afterwards.
+        $issuedAt = '';
+
+        foreach (['logged_out_at', 'timestamp'] as $key) {
+            $value = $request->input($key);
+
+            if (is_string($value) && strtotime($value)) {
+                $issuedAt = $value;
+
+                break;
+            }
+        }
+
+        // A dated sign-out is safe to keep for as long as a session can live,
+        // and has to be: every session the person left open must see it, and
+        // some are not used again for hours (DEV-788). One with no usable date
+        // ends whichever session sees it first, so it stays short.
+        $expiresAt = $issuedAt !== ''
+            ? now()->addMinutes(max((int) config('session.lifetime', 120), 480))
+            : now()->addMinutes(15);
+
+        $this->queueForceLogout($user, 'sso_logout', $expiresAt, $issuedAt);
 
         return ['status' => 'ok', 'action' => 'user.logged_out'];
     }

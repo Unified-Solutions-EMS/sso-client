@@ -118,6 +118,49 @@ class SsoCallbackRedirectTest extends TestCase
      *
      * @param  array<string, mixed>  $localUserAttributes
      */
+    public function test_a_sign_in_keeps_a_dated_sign_out_for_the_other_sessions_and_is_not_ended_by_it(): void
+    {
+        $user = $this->bindCallbackFor('78', ['name' => 'Two Tabs', 'sso_id' => '78', 'email' => 'tabs@example.test']);
+        SsoSessionAction::create([
+            'user_id' => $user->id,
+            'action' => SsoSessionAction::ACTION_FORCE_LOGOUT,
+            'payload' => ['reason' => 'sso_logout', 'issued_at' => now()->subMinutes(2)->toIso8601String()],
+            'expires_at' => now()->addHours(8),
+        ]);
+
+        $this->withSession([
+            SsoSessionState::KEY_OAUTH_STATE => 'state-abc',
+            SsoSessionState::KEY_CODE_VERIFIER => 'verifier-xyz',
+            SsoSessionState::KEY_INTENDED_URL => 'http://localhost/login',
+        ])
+            ->get('/auth/sso/callback?state=state-abc&code=auth-code')
+            ->assertRedirect('http://localhost/login');
+
+        $this->assertSame(1, SsoSessionAction::query()->where('user_id', $user->id)->count());
+
+        $this->get('/login')->assertOk();
+        $this->assertAuthenticatedAs($user);
+    }
+
+    public function test_a_sign_in_with_no_usable_agency_does_not_keep_the_agency_the_session_had(): void
+    {
+        $user = $this->bindCallbackFor('79', ['name' => 'Two Agencies', 'sso_id' => '79', 'email' => 'two@example.test']);
+
+        $this->actingAs($user)
+            ->withSession([
+                SsoSessionState::KEY_OAUTH_STATE => 'state-abc',
+                SsoSessionState::KEY_CODE_VERIFIER => 'verifier-xyz',
+                SsoSessionState::KEY_SELECTED_COMPANY_ID => 12,
+                'impersonated_company_id' => 12,
+            ])
+            ->get('/auth/sso/callback?state=state-abc&code=auth-code')
+            ->assertRedirect();
+
+        $this->assertAuthenticatedAs($user);
+        $this->assertNull(session(SsoSessionState::KEY_SELECTED_COMPANY_ID));
+        $this->assertNull(session('impersonated_company_id'));
+    }
+
     private function bindCallbackFor(string $ssoUserId, array $localUserAttributes): CallbackTestUser
     {
         $user = CallbackTestUser::create($localUserAttributes);

@@ -35,7 +35,7 @@ Read when your task touches: `MasterData\Facilities`, `Medications`, `Procedures
     `sort_order`, `sso_updated_at`, `sso_link_pending` (each skipped when present); the SSO link is unique per
     company where the table has company_id, else on its own (`{table}_sso_facility_unique`).
   - SSO contract: `GET /api/internal/companies/{id}/facilities` -> `{company, facilities: [{id, type, name,
-    location_code, registry: {state, code, synced_at}|null, designations, npis, address: {suite, street,
+    display_name (DEV-834), location_code, registry: {state, code, synced_at}|null, designations, npis, address: {suite, street,
     street2, city_gnis, city_name, state(_name), zip, county(_name), country}, latitude, longitude, fax, phones:
     [{id, number, type}], pending: {field: {app_slug: value}}, is_active, sort_order, updated_at}]}`;
     `POST .../facilities/import` `{app_slug, facilities: [{local_id, name ≤100, type?, location_code?,
@@ -60,6 +60,37 @@ Read when your task touches: `MasterData\Facilities`, `Medications`, `Procedures
     version), so only apps that mirror facilities through the package need the update (Billing).
     Every list's batch goes through `CatalogMirror::applyBatch()` (the code lists add their projection on top).
   - Read side: `FacilityCatalog::usableForCompany()` (active rows, SSO order, through the projection's scope).
+  - **Name crews see** (DEV-821; SSO side DEV-834). `display_name` on every facility row is the agency's own name for
+    the facility, text (100) or null; `name` and `state_codes[]` are unchanged. Screens only: claims, printed charts
+    and state files keep the facility's name and each state's `state_codes[]` name.
+    - **Turn it on per app:** `php artisan vendor:publish --tag=sso-master-data-facility-display-name`, `migrate`, then
+      `sso:resync-master-data facilities` (or wait for the nightly one). No flag and no projection change. It is also
+      in the `sso-master-data-facilities` tag for an app that has no mirror yet.
+    - Column **`sso_display_name`** on the bound projection's table (`FacilityMirror::DISPLAY_NAME_COLUMN`), written by
+      `FacilityMirror`, not by the projection. It is prefixed so an app's own `display_name` is never touched. No column:
+      the key is ignored. Key absent (an older SSO): the stored value stays. Key present and null: null. Never pushed.
+      A table with `registry_state` and no `state_codes` (the standard `facilities` table) also gets `state_codes` (JSON
+      text, SSO's list as sent; kept when the key is absent), because the rule below needs it.
+    - **Label a facility with `Facilities\FacilityCrewName`, never with the name column.** It is the one copy of SSO's
+      `Facility::crewName()`: the agency's name; else, when the facility came from another state's list
+      (`registry_state` is not its address state) and the state it is in has a `state_codes[]` entry with `source: listed`
+      and `status: accepts`, that entry's name; else the facility's name. A facility with no address state counts as in
+      the agency's home state, which the caller passes.
+      `forRow(object $row, ?string $homeState = null, array $columns = STANDARD_COLUMNS): string` takes a query row or a
+      model; `resolve(string $name, ?string $displayName, ?string $registryState, ?string $addressState, mixed
+      $stateCodes, ?string $homeState = null): string` takes the values. States are FIPS codes.
+    - **Every column the rule reads has to be in the query's select list;** one left out reads as empty and the answer
+      falls back to the facility's name without an error.
+    - **CloudPCR** has its own mapping (`DemFacilityProjection`, `dem_facility_entries`). It reads `dfacility_02`,
+      `sso_display_name`, `registry_state`, `dfacility_09` and `state_codes`: pass `FacilityCrewName::DEM_COLUMNS`. What a
+      pick saves on the chart stays `dfacility_02` / the chart name.
+    - **Dispatch** has no facility mirror; it reads CloudPCR's `dem_facility_entries` over its `cloudpcr` connection, so
+      it uses the same `DEM_COLUMNS` (or `resolve()` where the query aliases columns) and must check that
+      `sso_display_name` exists there before selecting it, because CloudPCR may not have migrated yet.
+    - **Billing** has its own mapping too (`BillingFacilityProjection`, `facilities` per agency) and publishes nothing:
+      claims keep the facility's `name`. Were it ever to show the crews' name, it would have to publish the column and
+      also store `registry_state`, a FIPS address state (its `state` is the two letters) and `state_codes`, none of which
+      its projection writes; without them the helper can only answer the agency's own name or `name`.
 
   **Medications and procedures** (sixth and seventh, `MasterData\Medications\MedicationMirror` and
   `MasterData\Procedures\ProcedureMirror` on the shared `CodeLists\CodeListMirror`; SSO side
@@ -92,13 +123,43 @@ Read when your task touches: `MasterData\Facilities`, `Medications`, `Procedures
     review; a longer list is refused locally.
   - SSO contract: `GET /api/internal/companies/{id}/{medications|procedures}` -> `{company, medications: [{id,
     code, code_system, code_type, name, display_name, label, source, levels, member_levels, is_chartable,
-    only_states, (ingredient_rxcui, is_controlled, dea_schedule, is_blood_product), is_active, sort_order,
+    only_states, states? (levels per state, below), (ingredient_rxcui, is_controlled, dea_schedule, is_blood_product), is_active, sort_order,
     updated_at}]}`; `POST .../import` `{app_slug, medications: [{local_id, code?, label, levels?,
     is_controlled?, dea_schedule?, only_states?}]}` -> `{created, matched, in_review, invalid, partial?
     [{local_id, name, fields, dropped}], review_id, mapping}`; events `{entity}.created|updated|deactivated`,
     `{entity}.batch_updated` `{medications|procedures: [...]}` and `{entity}.review_completed`.
   - Read side: `MedicationCatalog` / `ProcedureCatalog` (`usableForCompany()`, `chartableForCompany($company,
     $stateFips)`), for apps that read the mirror directly.
+  - **Levels per state** (DEV-821; SSO side DEV-835). For an agency that reports to several states each row also has
+    `states: [{state (FIPS), is_home, levels, member_levels, is_chartable}]`: only the states the row is reported in,
+    home first, the whole set. The plain `levels`, `member_levels` and `is_chartable` are then the first listed state's.
+    No `states` key = one set of levels, which is every agency with one state.
+    - **Turn it on per app:** `php artisan vendor:publish --tag=sso-master-data-code-list-states`, `migrate`, then
+      `sso:resync-master-data medications` and `procedures`. No flag. One migration for both tables, a missing table is
+      skipped; it is also in the `-medications` and `-procedures` tags for an app that has neither yet. Without the
+      column the key is ignored and everything works as before.
+    - Nullable JSON text column **`states`** on `sso_medications` and `sso_procedures`, replaced whole. Null = the payload
+      had no key. `[]` is different: the agency reports to several states and this row is reported in none of them.
+    - **SSO resends the turned-on rows with an unmoved `updated_at`** (`{entity}.batch_updated`) when a state is added,
+      removed or becomes the home state. Only a strictly older timestamp is stale, and the changed `states` makes the row
+      `updated`, so it is stored and projected; the same payload twice is `unchanged`. Two such batches delivered out of
+      order cannot be told apart by their timestamps; the nightly resync settles it. Turned-off rows are not resent and
+      keep their old `states` until they change or the resync runs.
+    - Readers: `items()` / `usableForCompany()` / `project($items)` entries carry `states` **only** when the row has it, so
+      a one-state agency's entries are what they were. `CodeLists\CodeListItem::inState(array $item, string $stateFips):
+      ?array` answers the entry with that state's `levels`, `member_levels` and `is_chartable`, or null when it is not
+      reported there, and handles both forms (with no `states` it applies `only_states` and returns the entry as is).
+      `chartableForCompany($company, $stateFips)` goes through it; without a state it is unchanged.
+    - **CloudPCR's `DemFormularyProjection` (DEV-826)** has to change in `wanted()`: start each item with
+      `$item = CodeListItem::inState($item, $state)`, skip null (this replaces its own `only_states` check), and use that
+      entry's `levels`. Then drop any level the state's own list does not have: a state still on the home state's levels
+      can carry one (Virginia has no Critical Care Paramedic), and SSO sends it as is. Check the level as `levelFor()`
+      returns it, against the list `GET /api/internal/nemsis/value-sets` answers SSO with; keep every level when that list
+      is empty or cannot be read, and only do this for an item that has `states`, so a one-state agency's file does not
+      change. A configuration of a state that no item's `states` names must be left alone, not emptied: the state is no
+      longer reported to, and emptying it would drop the groups whose ids give the exported group UUIDs.
+      `hasChartableCode()` reads the plain `levels`, which are the first listed state's, so it must also accept an item
+      with levels in any of its `states`.
   - Cutover per company (facilities and code lists alike): publish the migration and migrate; bind the
     projection; `sso:push-master-data <entity> --dry-run`, then for real with the flag off; settle what it
     prints (`invalid`, `partial`, `refused`, conflicts) in SSO Settings and, for a code list sent second, wait

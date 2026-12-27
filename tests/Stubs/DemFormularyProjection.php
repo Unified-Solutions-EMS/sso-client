@@ -4,6 +4,7 @@ namespace Unified\SsoClient\Tests\Stubs;
 
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Unified\SsoClient\MasterData\CodeLists\CodeListItem;
 
 /**
  * CloudPCR's medication / procedure tree, as its projections would handle
@@ -26,9 +27,11 @@ use Illuminate\Support\Facades\DB;
  * holding the turned-on, chartable codes for that state in SSO's order,
  * named by `label`. A configuration whose tree already matches is left
  * alone; one that differs is rebuilt (charts, exports and report views key
- * on codes, never on these ids). The real projection also translates a
- * primary-state level a secondary state does not know (value-append), and
- * must keep the DEM golden files green.
+ * on codes, never on these ids). Each configuration gets its own state's
+ * levels (CodeListItem::inState()). The real projection also translates a
+ * primary-state level a secondary state does not know (value-append), drops
+ * a level the state's own list does not have, and must keep the DEM golden
+ * files green.
  */
 abstract class DemFormularyProjection
 {
@@ -129,7 +132,9 @@ abstract class DemFormularyProjection
         $tree = [];
 
         foreach ($items as $item) {
-            if (! $item['is_active'] || $item['levels'] === [] || ($item['only_states'] !== [] && ! in_array($state, $item['only_states'], true))) {
+            $item = CodeListItem::inState($item, $state);
+
+            if ($item === null || ! $item['is_active'] || $item['levels'] === []) {
                 continue;
             }
 

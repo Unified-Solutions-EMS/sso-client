@@ -45,11 +45,18 @@ use Unified\SsoClient\MasterData\MasterDataClient;
  *   `pending: {field: {app_slug: value}}` until the agency fixes or
  *   dismisses it. withOwnPending() puts this app's value back over SSO's
  *   before the row is written, so a resync or delivery never blanks what
- *   the app sent. Another app's kept values are never applied here.
+ *   the app sent. Another app's kept values are never applied here;
+ * - the agency's own name for the facility (`display_name`, SSO's "Name
+ *   crews see") in the package's `sso_display_name` column, for an app that
+ *   published it; FacilityCrewName says which name a screen shows. No
+ *   projection writes it, and it is never pushed.
  */
 class FacilityMirror extends CatalogMirror implements SeedsSso
 {
     public const SSO_ID_COLUMN = 'sso_facility_id';
+
+    /** SSO's `display_name`. Prefixed, so an app's own `display_name` is never written. */
+    public const DISPLAY_NAME_COLUMN = 'sso_display_name';
 
     /** SSO's facility name limit (dFacility.02); longer local names are cut on push. */
     public const MAX_NAME_LENGTH = 100;
@@ -60,6 +67,8 @@ class FacilityMirror extends CatalogMirror implements SeedsSso
     private const ADDRESS_KEYS = ['suite', 'street', 'street2', 'city_gnis', 'city_name', 'state', 'zip', 'county', 'country'];
 
     private ?bool $hasCompanyId = null;
+
+    private ?bool $hasDisplayName = null;
 
     public function __construct(
         LocalTenantResolver $tenants,
@@ -287,7 +296,25 @@ class FacilityMirror extends CatalogMirror implements SeedsSso
 
     protected function attributesFor(int $localCompanyId, array $record): array
     {
-        return ['columns' => $this->projection->toColumns($localCompanyId, $record)] + $this->attributes($record);
+        return ['columns' => $this->projection->toColumns($localCompanyId, $record) + $this->displayNameColumn($record)] + $this->attributes($record);
+    }
+
+    /**
+     * Nothing for an app without the column, or for a payload without the
+     * key (an SSO older than DEV-834, a login), which keeps the stored name.
+     *
+     * @param  array<string, mixed>  $record
+     * @return array<string, string|null>
+     */
+    private function displayNameColumn(array $record): array
+    {
+        if (! array_key_exists('display_name', $record) || ! ($this->hasDisplayName ??= Schema::hasColumn($this->table(), self::DISPLAY_NAME_COLUMN))) {
+            return [];
+        }
+
+        $name = is_scalar($record['display_name']) ? trim((string) $record['display_name']) : '';
+
+        return [self::DISPLAY_NAME_COLUMN => $name === '' ? null : $name];
     }
 
     /**

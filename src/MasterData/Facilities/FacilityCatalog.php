@@ -12,7 +12,7 @@ use Unified\SsoClient\MasterData\MasterDataRegistry;
  * Read side of the facilities mirror for pickers: the company's turned-on
  * facilities in SSO's order. Goes through the registry so an app's bound
  * projection (CloudPCR's entries under type groups) is read the way it is
- * written.
+ * written. Label a row with FacilityCrewName, not its name column.
  *
  * Before the mirror migration has run every row is usable, which is how the
  * app behaved before.

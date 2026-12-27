@@ -28,15 +28,20 @@ abstract class CodeListCatalog
     /**
      * What crews may chart: turned on, with at least one level, and reported
      * in the given state (FIPS) when the agency limits it to some states.
+     * With a state, an entry that has levels per state is judged by that
+     * state's and comes back with them (CodeListItem::inState()).
      *
      * @return list<array<string, mixed>>
      */
     public static function chartableForCompany(int $companyId, ?string $stateFips = null): array
     {
-        return array_values(array_filter(
-            static::usableForCompany($companyId),
-            fn (array $item): bool => $item['is_chartable'] && ($stateFips === null || $item['only_states'] === [] || in_array($stateFips, $item['only_states'], true)),
-        ));
+        $items = static::usableForCompany($companyId);
+
+        if ($stateFips !== null) {
+            $items = array_filter(array_map(fn (array $item): ?array => CodeListItem::inState($item, $stateFips), $items));
+        }
+
+        return array_values(array_filter($items, fn (array $item): bool => $item['is_chartable']));
     }
 
     protected static function mirror(): CodeListMirror

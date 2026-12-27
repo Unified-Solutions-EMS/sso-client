@@ -25,6 +25,11 @@ use Unified\SsoClient\MasterData\Contracts\RecordProjection;
  * and `custom_values` {element_id: {value, nv}}. toSso() sends the same
  * fields back, children included, for `POST .../agency/import`.
  *
+ * `states` (every state the agency reports to, home first) is not the
+ * projection's job: AgencyMirror writes it to `sso_agency_states`
+ * (AgencyStates). It is never pushed; the fields above stay the home
+ * state's.
+ *
  * The package binds StandardAgencyProjection (`sso_agency_profiles`).
  * CloudPCR binds one over `dem_agencies` + `dem_agency_service_areas` +
  * `dem_agency_year_stats` + `dem_custom_values`, keeping its

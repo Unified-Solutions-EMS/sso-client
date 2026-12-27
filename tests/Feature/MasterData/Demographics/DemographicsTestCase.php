@@ -22,6 +22,7 @@ abstract class DemographicsTestCase extends TestCase
 
     private const MIGRATIONS = [
         'agency' => '2026_10_14_100000_create_or_extend_agency_mirror.php',
+        'agency_states' => '2026_12_27_100000_create_agency_states_mirror.php',
         'contacts' => '2026_10_14_100100_create_or_extend_contacts_mirror.php',
         'devices' => '2026_10_14_100200_create_or_extend_devices_mirror.php',
         'state_configurations' => '2026_10_14_100300_create_or_extend_state_configurations_mirror.php',

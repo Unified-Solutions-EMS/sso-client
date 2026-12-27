@@ -67,6 +67,19 @@ class FacilityCrewNameTest extends FacilitiesTestCase
         $this->assertSame('Regional ER', FacilityCrewName::forRow(FacilityCatalog::usableForCompany($this->companyId)->first()));
     }
 
+    public function test_a_batch_and_a_resync_bring_the_same_name_as_a_single_update(): void
+    {
+        $record = $this->facilityRecord(601, 'Example Regional', ['display_name' => 'Regional ER']);
+
+        $this->postWebhook('facility.batch_updated', ['company' => ['id' => 70], 'facilities' => [$record]])->assertOk();
+        $this->assertSame('Regional ER', $this->stored());
+
+        DB::table('facilities')->update(['sso_display_name' => null]);
+        $this->assertSame(1, app(FacilityMirror::class)->resync($this->companyId, ['facilities' => [$record]])['updated']);
+        $this->assertSame('Regional ER', $this->stored());
+        $this->assertSame(1, app(FacilityMirror::class)->resync($this->companyId, ['facilities' => [$record]])['unchanged']);
+    }
+
     public function test_an_app_without_the_column_ignores_the_key_and_its_own_display_name_is_never_written(): void
     {
         $this->migration()->down();

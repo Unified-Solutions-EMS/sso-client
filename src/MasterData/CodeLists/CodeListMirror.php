@@ -30,6 +30,13 @@ use Unified\SsoClient\MasterData\MasterDataClient;
  * - **A row without levels is still on the list.** For a medication that is
  *   "stock only" (Drug Tracking keeps it, crews cannot chart it);
  *   `is_chartable` says which. Projections decide what to show.
+ * - **Levels per state.** For an agency that reports to several states SSO
+ *   adds `states` to a row: each reporting state's own levels, the whole set.
+ *   It is stored whole and cleared when a payload has no such key. SSO sends
+ *   the rows again with an unmoved updated_at when a state is added, removed
+ *   or made the home state; an equal timestamp is not stale, and the changed
+ *   set makes the row `updated`, so the projection runs. An app that has not
+ *   published the column keeps the one set of levels.
  * - **The projection runs after every change.** A webhook that created or
  *   updated a row, a batch, and every resync end with one
  *   `project($company, $items)` call with the company's whole list.
@@ -59,6 +66,9 @@ abstract class CodeListMirror extends CatalogMirror implements ContinuesPush, Se
     /** SSO's limit on an incoming label; longer ones are cut on push. */
     public const MAX_LABEL_LENGTH = 255;
 
+    /** Each reporting state's own levels, null for one set. Optional: published by its own migration. */
+    public const STATES_COLUMN = 'states';
+
     /** Columns holding lists, stored as JSON text so stored values compare as sent. */
     protected const LIST_COLUMNS = ['levels', 'member_levels', 'only_states'];
 
@@ -71,6 +81,8 @@ abstract class CodeListMirror extends CatalogMirror implements ContinuesPush, Se
      * @var array{company: int, linked: array<int, object>, unlinked_by_code: array<string, list<object>>, touched_ids: array<int, true>, touched_codes: array<string, true>}|null
      */
     private ?array $preloaded = null;
+
+    private ?bool $hasStates = null;
 
     public function __construct(
         LocalTenantResolver $tenants,
@@ -306,7 +318,7 @@ abstract class CodeListMirror extends CatalogMirror implements ContinuesPush, Se
                 'only_states' => self::decode($row->only_states),
                 'is_active' => (bool) $row->{$this->activeColumn()},
                 'sort_order' => (int) $row->sort_order,
-            ] + $this->extraItemFields($row))
+            ] + $this->extraItemFields($row) + self::statesField($row->{self::STATES_COLUMN} ?? null))
             ->values()
             ->all();
     }
@@ -337,8 +349,59 @@ abstract class CodeListMirror extends CatalogMirror implements ContinuesPush, Se
                 'member_levels' => self::encode(self::list($record['member_levels'] ?? [])),
                 'only_states' => self::encode(self::list($record['only_states'] ?? [])),
                 'source' => self::text($record['source'] ?? null),
-            ] + $this->extraColumns($record),
+            ] + $this->extraColumns($record) + $this->statesColumn($record),
         ];
+    }
+
+    /**
+     * `[]` is kept apart from null: the agency reports to several states and
+     * this row is reported in none of them.
+     *
+     * @param  array<string, mixed>  $record
+     * @return array<string, string|null>
+     */
+    private function statesColumn(array $record): array
+    {
+        if (! ($this->hasStates ??= Schema::hasColumn($this->table(), self::STATES_COLUMN))) {
+            return [];
+        }
+
+        if (! is_array($record['states'] ?? null)) {
+            return [self::STATES_COLUMN => null];
+        }
+
+        $states = [];
+
+        foreach ($record['states'] as $entry) {
+            $state = is_array($entry) ? self::text($entry['state'] ?? null) : null;
+
+            if ($state !== null) {
+                $states[] = [
+                    'state' => $state,
+                    'is_home' => (bool) ($entry['is_home'] ?? false),
+                    'levels' => self::list($entry['levels'] ?? []),
+                    'member_levels' => self::list($entry['member_levels'] ?? []),
+                ];
+            }
+        }
+
+        return [self::STATES_COLUMN => (string) json_encode($states)];
+    }
+
+    /**
+     * The `states` key of an item, left out for a row with one set of levels.
+     *
+     * @return array{states?: list<array{state: string, is_home: bool, levels: list<string>, member_levels: list<string>, is_chartable: bool}>}
+     */
+    private static function statesField(mixed $stored): array
+    {
+        $states = is_string($stored) ? json_decode($stored, true) : null;
+
+        if (! is_array($states)) {
+            return [];
+        }
+
+        return ['states' => array_map(fn (array $state): array => $state + ['is_chartable' => $state['levels'] !== []], $states)];
     }
 
     /**

@@ -65,6 +65,14 @@ interface CodeListProjection
      * for medications `ingredient_rxcui`, `is_controlled`, `dea_schedule`,
      * `is_blood_product`.
      *
+     * `states` is there only when the agency reports to several states and
+     * the app published the column: a list of `{state (FIPS), is_home,
+     * levels, member_levels, is_chartable}`, only the states the entry is
+     * reported in, home first. The plain levels are then the first listed
+     * state's. An app that writes per state reads an entry through
+     * CodeListItem::inState(), which handles both forms, and drops a level
+     * the state's own list does not have.
+     *
      * Must be idempotent and should write only what differs: it runs after
      * every webhook that changed a row and on every resync.
      *

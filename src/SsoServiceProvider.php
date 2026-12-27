@@ -272,14 +272,17 @@ class SsoServiceProvider extends ServiceProvider
 
         $this->publishesMigrations([
             __DIR__.'/../database/master-data/2026_10_11_100000_create_or_extend_facilities_mirror.php' => database_path('migrations/2026_10_11_100000_create_or_extend_facilities_mirror.php'),
+            __DIR__.'/../database/master-data/2026_12_27_110000_add_sso_display_name_to_facilities_mirror.php' => database_path('migrations/2026_12_27_110000_add_sso_display_name_to_facilities_mirror.php'),
         ], 'sso-master-data-facilities');
 
         $this->publishesMigrations([
             __DIR__.'/../database/master-data/2026_10_11_110000_create_medications_mirror.php' => database_path('migrations/2026_10_11_110000_create_medications_mirror.php'),
+            __DIR__.'/../database/master-data/2026_12_27_110100_add_states_to_code_list_mirrors.php' => database_path('migrations/2026_12_27_110100_add_states_to_code_list_mirrors.php'),
         ], 'sso-master-data-medications');
 
         $this->publishesMigrations([
             __DIR__.'/../database/master-data/2026_10_11_120000_create_procedures_mirror.php' => database_path('migrations/2026_10_11_120000_create_procedures_mirror.php'),
+            __DIR__.'/../database/master-data/2026_12_27_110100_add_states_to_code_list_mirrors.php' => database_path('migrations/2026_12_27_110100_add_states_to_code_list_mirrors.php'),
         ], 'sso-master-data-procedures');
 
         $this->publishesMigrations([
@@ -288,6 +291,9 @@ class SsoServiceProvider extends ServiceProvider
         ], 'sso-master-data-personnel');
 
         foreach ([
+            // Columns added to a mirror apps already have, on their own.
+            'facility-display-name' => '2026_12_27_110000_add_sso_display_name_to_facilities_mirror.php',
+            'code-list-states' => '2026_12_27_110100_add_states_to_code_list_mirrors.php',
             'agency' => '2026_10_14_100000_create_or_extend_agency_mirror.php',
             'agency-states' => '2026_12_27_100000_create_agency_states_mirror.php',
             'contacts' => '2026_10_14_100100_create_or_extend_contacts_mirror.php',

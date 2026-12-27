@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\Schema;
  * The default projection: a `facilities` table with company_id and the
  * contract's own column names (`type`, `location_code`, `designations` and
  * `npis` as JSON, `fax`, `address_*`, `latitude`, `longitude`,
- * `registry_state`, `registry_code`). Only the columns the table actually
+ * `registry_state`, `registry_code`, `state_codes` as JSON). Only the columns the table actually
  * has are read or written, so an app whose table shares the names but not
  * all of them works unchanged and every other column of its table (Billing's
  * claim specifics) is never touched. The mirror migration creates the full
@@ -43,9 +43,13 @@ class StandardFacilityProjection implements FacilityProjection
         'longitude' => 'longitude',
         'registry_state' => 'registry.state',
         'registry_code' => 'registry.code',
+        'state_codes' => 'state_codes',
     ];
 
-    public const JSON_FIELDS = ['designations', 'npis'];
+    public const JSON_FIELDS = ['designations', 'npis', 'state_codes'];
+
+    /** SSO's own answers, never part of the push. */
+    private const NOT_PUSHED = ['registry_state', 'registry_code', 'state_codes'];
 
     /**
      * @var array<string, true>|null
@@ -87,6 +91,10 @@ class StandardFacilityProjection implements FacilityProjection
         $columns = [];
 
         foreach ($this->present() as $column) {
+            if ($column === 'state_codes' && ! array_key_exists('state_codes', $facility)) {
+                continue;
+            }
+
             $value = data_get($facility, self::FIELDS[$column]);
 
             if (in_array($column, self::JSON_FIELDS, true)) {
@@ -118,7 +126,7 @@ class StandardFacilityProjection implements FacilityProjection
                 $value = is_array($value) && $value !== [] ? array_values($value) : null;
             }
 
-            if ($value === null || $value === '' || str_starts_with(self::FIELDS[$column], 'registry.')) {
+            if ($value === null || $value === '' || in_array($column, self::NOT_PUSHED, true)) {
                 continue;
             }
 

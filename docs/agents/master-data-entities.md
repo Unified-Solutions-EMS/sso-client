@@ -205,6 +205,33 @@ Read when your task touches: `MasterData\Facilities`, `Medications`, `Procedures
     `{app_slug, agency: {local_id, ...}}`, one request (`ImportBatcher` never splits an object with `local_id`);
     SSO is fill-only and answers `conflicts: [{local_id, name, field, local_value, sso_value}]`, printed as the
     field table. A company with no agency row prints "no local agency to send" and sends nothing.
+  - **agency states** (DEV-821; SSO side DEV-822): the states an agency reports to and what each one knows it by.
+    `agency` in `agency.created|updated|batch_updated` and in the snapshot carries `states`, home state first:
+    `[{state (2-digit FIPS), state_name, is_home, state_agency_id, agency_number, agency_name, custom_values:
+    {element_id: {value, nv}}}]`. `agency_name` null = that state lists the agency under the company name. The older
+    top-level keys are unchanged and stay the home state's; service areas stay in the top-level `service_areas`,
+    each with its own `state`.
+    - **Turn it on per app** (separate from the agency tag, so an app that does not want the table never gets it):
+      with `SSO_MASTER_DATA_AGENCY` on, `php artisan vendor:publish --tag=sso-master-data-agency-states`,
+      `php artisan migrate`, then `php artisan sso:resync-master-data agency` to fill it (or wait for the nightly
+      resync). No flag of its own and no projection change: `AgencyMirror` writes the table beside whatever
+      projection the app binds. An app without the table ignores `states`.
+    - Table `sso_agency_states`: `company_id` (local), `state` 2, `state_name`, `is_home`, `state_agency_id`,
+      `agency_number`, `agency_name`, `custom_values` (JSON text, null when empty), `sort_order` (SSO's order),
+      timestamps; unique `(company_id, state)`. Read it with `Agency\AgencyStates::forCompany($localCompanyId)`
+      (SSO's shape, home first, `custom_values` decoded). An empty answer means SSO has not sent them, not that the
+      agency reports nowhere: fall back to the agency row.
+    - `states` is the whole set, so the company's rows are replaced: matched by state, a kept state keeps its row, an
+      unchanged one is not written, a missing one is **deleted** (`ChildRowPolicy`'s `delete` case: a pure mirror
+      table the package owns). Keep an app's own per-state data (reporting rules, credentials) in the app's own
+      table keyed by company and state, never on these rows or by their id: a state removed and added again gets a
+      new row.
+    - A payload **without** the `states` key changes nothing; `states: []` clears the company's rows. A stale
+      delivery and a pending adoption leave the rows alone. An `unchanged` profile still writes them, because
+      they are not columns of the profile and its row comparison cannot see them.
+    - Never pushed: `sso:push-master-data agency` sends the home state's values only.
+    - An app with a training cloner decides `sso_agency_states` in its `ClonePlan` (not copied: it
+      mirrors SSO).
   - **contacts** `GET .../contacts` -> `{company, contacts: [{id, type, nemsis_type, name, first_name,
     middle_name, last_name, title, is_primary, phones: [{number, type}], emails: [{address, type}], address,
     website, medical_director, fellowship_status, sso_user_id, <field>_nv, pending?, is_active, sort_order,

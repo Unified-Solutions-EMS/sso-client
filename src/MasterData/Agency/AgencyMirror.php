@@ -26,6 +26,10 @@ use Unified\SsoClient\MasterData\ProjectedMirror;
  *
  * `agency.updated` carries the full profile (one event per save) and is
  * applied whole; `agency.batch_updated` (an import) is applied the same way.
+ *
+ * The profile's `states` (every state the agency reports to) go to
+ * `sso_agency_states` in an app that published that table (AgencyStates),
+ * whatever projection it binds.
  */
 class AgencyMirror extends ProjectedMirror
 {
@@ -90,6 +94,28 @@ class AgencyMirror extends ProjectedMirror
         }
 
         return $records === [] ? ['status' => 'ignored', 'reason' => 'no_agency'] : $this->applyUpsertWebhook($event, $localCompanyId, $records[0]);
+    }
+
+    /**
+     * Writes the profile, then the states the agency reports to. An
+     * unchanged profile still writes them, on a delivery too: they are not
+     * columns of the profile, so the row comparison cannot see them (a table
+     * just published, or two saves within the same second). A stale delivery
+     * or a pending adoption leaves them alone like the rest of the profile,
+     * and so does a payload without the `states` key (an SSO from before
+     * DEV-822).
+     */
+    public function upsert(int $localCompanyId, array $record, bool $delivery = false): string
+    {
+        $result = parent::upsert($localCompanyId, $record, $delivery);
+
+        $current = in_array($result, ['created', 'updated', 'unchanged'], true) || ($result === 'linked' && ! $delivery);
+
+        if ($current && is_array($record['states'] ?? null) && AgencyStates::installed()) {
+            AgencyStates::replace($localCompanyId, $record['states']);
+        }
+
+        return $result;
     }
 
     /**

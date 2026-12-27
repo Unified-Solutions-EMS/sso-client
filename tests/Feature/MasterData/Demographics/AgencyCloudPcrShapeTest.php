@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Testing\TestResponse;
 use Unified\SsoClient\MasterData\Agency\AgencyProjection;
+use Unified\SsoClient\MasterData\Agency\AgencyStates;
 use Unified\SsoClient\Tests\Stubs\DemAgencyProjection;
 
 /**
@@ -130,6 +131,18 @@ class AgencyCloudPcrShapeTest extends DemographicsTestCase
         $this->assertSame([['36033', '12983']], $this->areas((int) $agency->id), 'An area SSO removed leaves the pure mirror table.');
         $this->assertSame($firstArea, (int) DB::table('dem_agency_service_areas')->where('dem_agency_id', $agency->id)->value('id'), 'An unchanged area keeps its row id.');
         $this->assertSame(1, DB::table('dem_agency_year_stats')->where('dem_agency_id', $agency->id)->count());
+    }
+
+    public function test_an_app_with_its_own_projection_gets_the_states_beside_its_tables(): void
+    {
+        $this->migrate('agency_states');
+        $home = ['state' => '36', 'state_name' => 'New York', 'is_home' => true, 'state_agency_id' => 'NY-1234', 'agency_number' => '1234', 'agency_name' => null, 'custom_values' => []];
+        $added = ['state' => '50', 'state_name' => 'Vermont', 'is_home' => false, 'state_agency_id' => 'VT-9', 'agency_number' => '9', 'agency_name' => 'Saranac Lake VT', 'custom_values' => []];
+
+        $this->deliverAgency($this->agency(['states' => [$home, $added]]))->assertOk()->assertJson(['result' => 'created']);
+
+        $this->assertSame([$home, $added], AgencyStates::forCompany($this->companyId)->all());
+        $this->assertSame('NY-1234', DB::table('dem_agencies')->where('company_id', $this->companyId)->value('dagency_01'));
     }
 
     public function test_a_soft_deleted_row_is_not_the_companys_agency_and_a_pending_adoption_keeps_its_children(): void

@@ -15,6 +15,9 @@ class FakeAssistantToolProvider implements AssistantToolProvider, PreparesAssist
 
     public ?AssistantActor $preparedActor = null;
 
+    /** The actor the hidden undo tool ran with. */
+    public ?AssistantActor $undoActor = null;
+
     /** @var array<string, mixed>|null */
     public ?array $lastArgs = null;
 
@@ -110,8 +113,10 @@ class FakeAssistantToolProvider implements AssistantToolProvider, PreparesAssist
                     );
                 }
             },
-            new class implements HiddenAssistantTool
+            new class($provider) implements HiddenAssistantTool
             {
+                public function __construct(private FakeAssistantToolProvider $provider) {}
+
                 public function name(): string
                 {
                     return 'unassign_by_assignment';
@@ -129,6 +134,8 @@ class FakeAssistantToolProvider implements AssistantToolProvider, PreparesAssist
 
                 public function execute(array $args, AssistantActor $actor): AssistantToolResult
                 {
+                    $this->provider->undoActor = $actor;
+
                     return AssistantToolResult::ok(['removed' => $args['assignment'] ?? null], 'Took Dana Admin off C shift');
                 }
             },

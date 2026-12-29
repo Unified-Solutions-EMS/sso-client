@@ -2,11 +2,13 @@
 
 namespace Unified\SsoClient\Concerns;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
 use Spatie\Permission\Traits\HasRoles;
+use Unified\SsoClient\Staff\UnifiedTeam;
 
 /**
  * Shared company-scoped role handling for downstream apps that consume SSO
@@ -111,6 +113,41 @@ trait SyncsCompanyRoles
     public function isGlobalAdmin(): bool
     {
         return $this->hasStaffRole('global-admin');
+    }
+
+    /**
+     * A Unified team account: a staff role, or a Unified email address.
+     * For lists of people only; access checks use isStaff() / hasStaffRole().
+     */
+    public function isUnifiedTeamAccount(): bool
+    {
+        return UnifiedTeam::isTeamAccount($this);
+    }
+
+    /**
+     * Whether this person is left out of the agency's lists of people:
+     * a Unified team account, unless the agency is one of Unified's own.
+     *
+     * @param  Model|int|string|null  $company  the local company, or its local id
+     */
+    public function isHiddenFromAgencyLists(Model|int|string|null $company): bool
+    {
+        return UnifiedTeam::isHiddenIn($this, $company);
+    }
+
+    /**
+     * The agency's own people: leaves Unified team accounts out, unless the
+     * agency is one of Unified's own, where everyone is shown. Every list of
+     * people an agency sees goes through this (DEV_GUIDELINES 2b). It does
+     * not filter by membership; chain it on the query that already does.
+     *
+     * @param  Builder<static>  $query
+     * @param  Model|int|string|null  $company  the local company, or its local id; null always leaves them out
+     * @return Builder<static>
+     */
+    public function scopeAgencyPeople(Builder $query, Model|int|string|null $company): Builder
+    {
+        return UnifiedTeam::exclude($query, $company, $this->getTable());
     }
 
     protected function companyRoleModelClass(): string

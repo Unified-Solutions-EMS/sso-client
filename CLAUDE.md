@@ -48,6 +48,9 @@ the area your task touches before you change it (table below).
 - **Fail silent where the contract says so.** Metrics, security events, Sentry tagging and similar recording never
   break the calling request. Security events group identical repeats into one counted report (criticals never;
   any cache or queue doubt sends them one by one). Detail: `docs/agents/telemetry-and-email.md`.
+- **Every list of an agency's people leaves Unified team accounts out** through `agencyPeople()` /
+  `Staff\UnifiedTeam` (staff role or Unified address; everyone shown inside an internal agency). Lists
+  only, never access. Detail: `docs/agents/auth-and-user-sync.md`.
 - **Every text to a person checks their choice** (`ReceivesTexts::wantsText()` / the `wantsText` scope);
   sign-in and verification codes excepted; new kinds go into `Texts\TextKind` first. Detail:
   `docs/agents/auth-and-user-sync.md`.
@@ -76,7 +79,7 @@ the area your task touches before you change it (table below).
 
 | File | Covers | Read when |
 |---|---|---|
-| `docs/agents/auth-and-user-sync.md` | OAuth login, `SsoSingleFlight`, `SsoUserSynchronizer`, `SyncsCompanyRoles`, roster reconcile, timezone, package migrations, text message choices | `SsoClient`, login/callback/refresh, `/api/user` payload, company switch, roles per company, staff roles, `users.sso_id`, `/api/internal/roster/*`, timezone, sending a text, `TextKind`, `ReceivesTexts`, `text_preferences` |
+| `docs/agents/auth-and-user-sync.md` | OAuth login, `SsoSingleFlight`, `SsoUserSynchronizer`, `SyncsCompanyRoles`, roster reconcile, timezone, package migrations, text message choices | `SsoClient`, login/callback/refresh, `/api/user` payload, company switch, roles per company, staff roles, `Staff\UnifiedTeam`, `agencyPeople`, `companies.is_internal`, `users.sso_id`, `/api/internal/roster/*`, timezone, sending a text, `TextKind`, `ReceivesTexts`, `text_preferences` |
 | `docs/agents/webhooks.md` | `POST /api/sso/provision` and every event it handles | `SsoWebhookController`, any webhook event name, `device.revoked`, trial seed or purge, HMAC |
 | `docs/agents/internal-endpoints.md` | Agency status, settings rail, dashboard and action endpoints, health endpoint, list usage | `/api/internal/health`, `src/Health/**`, `/api/internal/agency-status/*`, `/api/internal/settings/*`, `AgencyStatusProvider`, `/api/sso/dashboard`, `dashboard_provider`, `/api/internal/master-data/usage`, `ListUsageProvider` |
 | `docs/agents/assistant-drawer.md` | Assistant overview and the drawer widget | `resources/assistant/**`, `dist/assistant.js`, `<x-unified-assistant />`, launcher, an app's own Assistant button (`data-unified-assistant-opener`), callout, walkthrough, rating, uploads |

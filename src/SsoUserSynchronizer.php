@@ -17,6 +17,7 @@ use Unified\SsoClient\MasterData\Personnel\Jobs\PullPersonnelRecord;
 use Unified\SsoClient\MasterData\Personnel\PersonnelMirror;
 use Unified\SsoClient\MasterData\Qualifications\QualificationMirror;
 use Unified\SsoClient\Release\ReleaseChannel;
+use Unified\SsoClient\Staff\UnifiedTeam;
 use Unified\SsoClient\Texts\SyncedUserColumns;
 use Unified\SsoClient\Training\TrainingAccounts;
 
@@ -378,6 +379,8 @@ class SsoUserSynchronizer implements SsoUserSynchronizerContract
                 // The main agency a training account is for: a missing key
                 // leaves it alone, an explicit null clears it.
                 $updates += TrainingAccounts::updatesFor($company, $companyData);
+                // Whether the agency is one of Unified's own (DEV-899).
+                $updates += UnifiedTeam::companyUpdatesFor($company, $companyData);
                 if ($updates !== []) {
                     $company->forceFill($updates)->save();
                 }
@@ -395,9 +398,10 @@ class SsoUserSynchronizer implements SsoUserSynchronizerContract
                     $company->forceFill([ReleaseChannel::COLUMN => $releaseChannel])->save();
                 }
 
-                $trainingLink = TrainingAccounts::updatesFor($company, $companyData);
-                if ($trainingLink !== []) {
-                    $company->forceFill($trainingLink)->save();
+                $mirrored = TrainingAccounts::updatesFor($company, $companyData)
+                    + UnifiedTeam::companyUpdatesFor($company, $companyData);
+                if ($mirrored !== []) {
+                    $company->forceFill($mirrored)->save();
                 }
 
                 // Keep the lookup maps current so a later payload entry that
@@ -834,15 +838,7 @@ class SsoUserSynchronizer implements SsoUserSynchronizerContract
      */
     protected function syncStaffRoles($user, array $staffRoles): void
     {
-        if (! Schema::hasColumn($user->getTable(), 'staff_roles')) {
-            return;
-        }
-
-        $slugs = array_values(array_unique(array_filter($staffRoles)));
-
-        $value = $user->hasCast('staff_roles') ? $slugs : json_encode($slugs);
-
-        $user->forceFill(['staff_roles' => $value])->save();
+        UnifiedTeam::writeStaffRoles($user, $staffRoles);
     }
 
     /**

@@ -6,9 +6,19 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 use Orchestra\Testbench\TestCase as Orchestra;
 use Unified\SsoClient\SsoServiceProvider;
+use Unified\SsoClient\Staff\UnifiedTeam;
 
 abstract class TestCase extends Orchestra
 {
+    protected function setUp(): void
+    {
+        // Remembered per process in production; tests change the schema from
+        // one test to the next.
+        UnifiedTeam::flushSchemaCache();
+
+        parent::setUp();
+    }
+
     protected function getPackageProviders($app): array
     {
         return [SsoServiceProvider::class];

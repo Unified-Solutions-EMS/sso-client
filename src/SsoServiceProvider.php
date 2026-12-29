@@ -227,6 +227,7 @@ class SsoServiceProvider extends ServiceProvider
                 Console\PurgeFakeUsersCommand::class,
                 Console\ReleaseChannelCommand::class,
                 Console\CheckMigrationsCommand::class,
+                Staff\Console\ResyncUnifiedTeamCommand::class,
                 MasterData\Console\ResyncMasterDataCommand::class,
                 MasterData\Console\PushMasterDataCommand::class,
             ]);

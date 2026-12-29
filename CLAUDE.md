@@ -18,7 +18,7 @@ Auto-discovered via `SsoServiceProvider`; config published as `config/sso.php` +
 Every app on the platform (about 14) installs this package from GitHub `dev-main`; SSO itself installs
 it too (with `proxy => false` / `bundle_source => local`). It owns: the OAuth login and user/company/role
 sync, the webhook endpoint apps receive SSO events on, the internal `CORE_APP_API_KEY` routes (agency
-status, health, settings rail, roster, dashboard, assistant tools), the Unified Assistant drawer and proxy,
+status, health, settings rail, roster, dashboard, assistant tools and the same tools as an agent server), the Unified Assistant drawer and proxy,
 metrics / AI usage / security events, Sentry context tags (user, agency, app, channel), the `twilio-comms` mail transport, session actions and security
 headers, the master data mirrors, and release channels. Tests are PHPUnit (`composer test`) plus the
 widget's TypeScript tests (`npm run typecheck`, `npm run build` for `dist/assistant.js`).
@@ -55,6 +55,9 @@ the area your task touches before you change it (table below).
   stopped by the package; any other send (Twilio, SSO's text endpoints, push) calls
   `TrainingMessages::stops()` first; sign-in and security codes carry `Contracts\SecurityMessage`. When the
   agency cannot be told, send. Detail: `docs/agents/training-accounts.md`.
+- **The agent server takes identity from SSO's pass only** (`AssistantPass`), never from the body, and shares
+  `AssistantToolRunner` with the tool routes: change listing or running there, never in one of the two.
+  Detail: `docs/agents/assistant-proxy-and-tools.md`.
 - **The Assistant never deletes**, its wording is binding (no "chat", "bot", "AI", "support"; no em
   dashes), and tool `args` are never logged. Detail: `docs/agents/assistant-proxy-and-tools.md`.
 - **Master data mirrors never hard-delete rows an app keeps its own data on** (`ChildRowPolicy`).
@@ -81,7 +84,7 @@ the area your task touches before you change it (table below).
 | `docs/agents/internal-endpoints.md` | Agency status, settings rail, dashboard and action endpoints, health endpoint, list usage | `/api/internal/health`, `src/Health/**`, `/api/internal/agency-status/*`, `/api/internal/settings/*`, `AgencyStatusProvider`, `/api/sso/dashboard`, `dashboard_provider`, `/api/internal/master-data/usage`, `ListUsageProvider` |
 | `docs/agents/assistant-drawer.md` | Assistant overview and the drawer widget | `resources/assistant/**`, `dist/assistant.js`, `<x-unified-assistant />`, launcher, an app's own Assistant button (`data-unified-assistant-opener`), callout, walkthrough, rating, uploads |
 | `docs/agents/assistant-our-team.md` | Talk to our team, live replies, read receipts, one problem per conversation, automated updates, website visitors | escalate, support, `*-CONTRACT.md`, conversations list, Halligan, `ASSISTANT_VISITOR_MODE` |
-| `docs/agents/assistant-proxy-and-tools.md` | `/assistant/*` proxy, the tool contract, wording, tests, install sweep | `src/Assistant/**`, `AssistantToolProvider`, `AssistantTool`, hidden or visitor tools, writing a tool, `tests/Feature/Assistant/*` |
+| `docs/agents/assistant-proxy-and-tools.md` | `/assistant/*` proxy, the tool contract, the agent server (MCP) and SSO's pass, app guidance, wording, tests, install sweep | `src/Assistant/**`, `/api/internal/assistant/mcp`, `AssistantPass`, `AssistantGuidanceProvider`, `AssistantToolProvider`, `AssistantTool`, hidden or visitor tools, writing a tool, `tests/Feature/Assistant/*` |
 | `docs/agents/telemetry-and-email.md` | Metrics, AI usage, security events, Sentry context tags, Twilio mail transport | `Metrics::`, `TrackSessionMetric`, `AiUsage`, `SecurityEvents::`, honeytokens, Sentry, `SentryContext`, `twilio-comms`, sending email |
 | `docs/agents/sessions-and-security.md` | Session actions, legacy cookie scrub, security headers/HTTPS/CORS, `CORE_APP_API_KEY` rotation | `EnforceSsoSessionActions`, force logout, `PurgeLegacyApexCookies`, `config/security-headers.php`, CSP, CORS, `ValidateCoreApiKey`, key rotation |
 | `docs/agents/master-data-mirrors.md` | Mirror framework, cutover order, qualifications, divisions, locations, vehicles | `src/MasterData/**`, `SSO_MASTER_DATA_*`, `CatalogMirror`, `ChildRowPolicy`, `sso_*_id` links |

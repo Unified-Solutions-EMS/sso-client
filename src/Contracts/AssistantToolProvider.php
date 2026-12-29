@@ -13,8 +13,10 @@ use Unified\SsoClient\Assistant\AssistantTool;
  *   $this->app->bind(AssistantToolProvider::class, \App\Assistant\CrewAssistantTools::class);
  *
  * The package registers GET /api/internal/assistant/tools (catalog) and
- * POST /api/internal/assistant/tools/{name} (execute) behind CORE_APP_API_KEY.
- * Before either reaches the provider the package resolves the local user from
+ * POST /api/internal/assistant/tools/{name} (execute) behind CORE_APP_API_KEY,
+ * and serves the same tools as a standard agent server at
+ * POST /api/internal/assistant/mcp, which also needs SSO's pass (Mcp\AssistantPass).
+ * Before any of them reaches the provider the package resolves the local user from
  * users.sso_id and the local company from companies.sso_company_id, checks the
  * user belongs to that company, calls $user->loadRolesForCompany($company->id),
  * sets the acting user on the default guard and session('selected_company_id'),

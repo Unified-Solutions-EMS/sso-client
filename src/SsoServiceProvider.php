@@ -9,6 +9,7 @@ use Illuminate\Mail\MailManager;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\ServiceProvider;
+use Unified\SsoClient\Contracts\AssistantGuidanceProvider;
 use Unified\SsoClient\Contracts\AssistantToolProvider;
 use Unified\SsoClient\Contracts\SsoUserSynchronizerContract;
 use Unified\SsoClient\Mail\TwilioCommsTransport;
@@ -180,6 +181,10 @@ class SsoServiceProvider extends ServiceProvider
         // class in config; with neither the catalog route answers empty.
         if (is_string($toolProvider = config('sso.assistant.tool_provider')) && $toolProvider !== '') {
             $this->app->bindIf(AssistantToolProvider::class, $toolProvider);
+        }
+
+        if (is_string($guidanceProvider = config('sso.assistant.guidance_provider')) && $guidanceProvider !== '') {
+            $this->app->bindIf(AssistantGuidanceProvider::class, $guidanceProvider);
         }
     }
 

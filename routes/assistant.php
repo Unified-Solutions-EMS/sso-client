@@ -6,6 +6,8 @@ use Unified\SsoClient\Assistant\Http\AssistantToolsController;
 use Unified\SsoClient\Assistant\Http\AssistantWidgetController;
 use Unified\SsoClient\Assistant\Http\AuthenticateAssistant;
 use Unified\SsoClient\Assistant\Http\KeepSessionWritesOfOtherRequests;
+use Unified\SsoClient\Assistant\Mcp\AssistantMcpController;
+use Unified\SsoClient\Assistant\Mcp\RequireAssistantPass;
 use Unified\SsoClient\Middleware\ValidateCoreApiKey;
 
 // Tool catalog + execute: SSO calls these with CORE_APP_API_KEY while the
@@ -20,6 +22,12 @@ Route::middleware(ValidateCoreApiKey::class)
         Route::post('tools/{name}', [AssistantToolsController::class, 'execute'])
             ->where('name', '[A-Za-z0-9_]+')
             ->name('sso.assistant.tools.execute');
+
+        // The same tools as a standard agent server (MCP). SSO's pass names
+        // the app, person and agency on top of the core key.
+        Route::post('mcp', AssistantMcpController::class)
+            ->middleware(RequireAssistantPass::class)
+            ->name('sso.assistant.mcp');
     });
 
 if (config('sso.assistant.enabled', true)) {

@@ -16,6 +16,7 @@ use Unified\SsoClient\MasterData\MasterDataWebhookHandler;
 use Unified\SsoClient\Models\SsoSessionAction;
 use Unified\SsoClient\Release\ReleaseChannel;
 use Unified\SsoClient\Security\SecurityEvents;
+use Unified\SsoClient\Staff\UnifiedTeam;
 use Unified\SsoClient\Texts\SyncedUserColumns;
 use Unified\SsoClient\Training\Jobs\CloneTrainingAccount;
 use Unified\SsoClient\Training\TrainingAccounts;
@@ -261,6 +262,9 @@ class SsoWebhookController extends Controller
             // alone, an explicit null clears it.
             $updates += TrainingAccounts::updatesFor($company, $companyData);
 
+            // Whether the agency is one of Unified's own (DEV-899).
+            $updates += UnifiedTeam::companyUpdatesFor($company, $companyData);
+
             if ($updates !== []) {
                 $company->forceFill($updates)->save();
             }
@@ -367,10 +371,8 @@ class SsoWebhookController extends Controller
 
         $user = $this->findUserBySsoId($userData['id'] ?? null, $userData['email'] ?? null);
 
-        if ($user && Schema::hasColumn($user->getTable(), 'staff_roles')) {
-            $slugs = array_values(array_unique(array_filter($staffRoles)));
-            $value = $user->hasCast('staff_roles') ? $slugs : json_encode($slugs);
-            $user->forceFill(['staff_roles' => $value])->save();
+        if ($user) {
+            UnifiedTeam::writeStaffRoles($user, (array) $staffRoles);
         }
 
         return ['status' => 'ok', 'action' => 'user.staff_role_changed'];
@@ -913,6 +915,7 @@ class SsoWebhookController extends Controller
             $user->forceFill($updates)->save();
 
             SyncedUserColumns::apply($user, $this->contactColumns($userData));
+            $this->applyStaffRoles($user, $userData);
 
             return $user;
         }
@@ -934,8 +937,25 @@ class SsoWebhookController extends Controller
         $user->save();
 
         SyncedUserColumns::apply($user, $this->contactColumns($userData));
+        $this->applyStaffRoles($user, $userData);
 
         return $user;
+    }
+
+    /**
+     * Staff roles ride on every user block, so a staff account an app first
+     * hears about here is marked before that person ever signs in to it
+     * (DEV-899). A block that does not say leaves the stored roles alone.
+     *
+     * @param  array<string, mixed>  $userData
+     */
+    protected function applyStaffRoles(mixed $user, array $userData): void
+    {
+        $staffRoles = UnifiedTeam::staffRolesFromUserBlock($userData);
+
+        if ($staffRoles !== null) {
+            UnifiedTeam::writeStaffRoles($user, $staffRoles);
+        }
     }
 
     /**
@@ -1169,6 +1189,11 @@ class SsoWebhookController extends Controller
             $company->forceFill(['is_live' => false]);
         }
 
+        $internal = UnifiedTeam::companyUpdatesFor($company, $companyData);
+        if ($internal !== []) {
+            $company->forceFill($internal);
+        }
+
         $company->save();
 
         return $company;
@@ -1364,9 +1389,10 @@ class SsoWebhookController extends Controller
                 // Every company block SSO sends carries the training link,
                 // so a link made before this app's first company event lands
                 // with the next user change too.
-                $trainingLink = TrainingAccounts::updatesFor($company, $companyData);
-                if ($trainingLink !== []) {
-                    $company->forceFill($trainingLink)->save();
+                $mirrored = TrainingAccounts::updatesFor($company, $companyData)
+                    + UnifiedTeam::companyUpdatesFor($company, $companyData);
+                if ($mirrored !== []) {
+                    $company->forceFill($mirrored)->save();
                 }
             }
         }
@@ -1645,6 +1671,7 @@ class SsoWebhookController extends Controller
         self::$companyColumns = [];
         SyncedUserColumns::flushSchemaCache();
         TrainingAccounts::flushSchemaCache();
+        UnifiedTeam::flushSchemaCache();
     }
 
     protected function getCompanyModelClass(): string

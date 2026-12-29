@@ -98,6 +98,34 @@ Read when your task touches: `src/SsoClient.php`, `src/Support/SsoSingleFlight*`
 
 ---
 
+## Unified team accounts in agency lists (`Staff\UnifiedTeam`, DEV-899)
+
+Unified staff are members of the agencies they support. An agency's lists of people leave them out
+(DEV_GUIDELINES 2b); access is never affected.
+
+- **Who counts:** `users.staff_roles` not empty, or an email at `unified-solutions.io` / `cloudpcr.net`
+  (`UnifiedTeam::EMAIL_DOMAINS`). The address match is for lists only: `isStaff()` still reads staff
+  roles alone.
+- **Where it does not apply:** a company with `companies.is_internal` true (package migration
+  `2026_12_28_000000`, default false). Everyone is shown there.
+- **The calls:** `User::query()->agencyPeople($company)` (scope on `SyncsCompanyRoles`; it does not
+  filter by membership, chain it on the query that does; `null` always leaves them out),
+  `UnifiedTeam::exclude($query, $company, $usersTable)` for a base or joined query,
+  `$user->isUnifiedTeamAccount()`, `$user->isHiddenFromAgencyLists($company)`,
+  `UnifiedTeam::isInternalAgency($company)`. `$company` is the local model or local id.
+- **How the facts arrive:** staff roles at sign-in (`staffRoles`), on `user.staff_role_changed`, and
+  on every webhook user block (`staff_roles` beside `is_staff`; a block with neither leaves the stored
+  roles alone, `is_staff: false` alone clears them). `is_internal` at sign-in (`companies[].isInternal`)
+  and on every webhook company block; a block without the key leaves it alone. All writes go through
+  `UnifiedTeam::writeStaffRoles()` / `companyUpdatesFor()`.
+- **Catch-up:** `php artisan sso:resync-unified-team [--dry-run]` reads SSO's
+  `GET /api/internal/unified-team` once and corrects both columns, printing counts. It clears a staff
+  mark SSO no longer holds, fails closed on a bad answer, and never touches membership. Run once per
+  app after the package update and `migrate`.
+- **Not changed:** membership sync and prune, `RosterMembersController` (SSO's nightly reconcile must
+  still see staff as present), roles, impersonation.
+- Tests: `tests/Feature/Staff/UnifiedTeamTest.php`.
+
 ## Roster reconcile, timezone propagation, migrations (was CLAUDE.md "What this package provides")
 
 - **Roster reconcile** — there is no `sso:sync-users` command and no scheduled pull in this package
@@ -118,7 +146,7 @@ Read when your task touches: `src/SsoClient.php`, `src/Support/SsoSingleFlight*`
 - **Training link (DEV-415)** — the login sync writes `companies[].training_for_company_id` onto
   `companies.training_for_sso_company_id` (missing key: left alone; null: cleared), for matched and newly
   created companies. `is_internal` and `status` are NOT synced at sign-in. Detail: `training-accounts.md`.
-- **Migrations** — `sso_session_actions` and `sso_training_clone_rows` tables, `users.staff_roles`, `users.text_preferences`, `companies.release_channel` and `companies.training_for_sso_company_id` columns,
+- **Migrations** — `sso_session_actions` and `sso_training_clone_rows` tables, `users.staff_roles`, `users.text_preferences`, `companies.release_channel`, `companies.is_internal` and `companies.training_for_sso_company_id` columns,
   loaded from the package (each guarded with `Schema::hasColumn()`, so a second copy in an app is harmless).
 
 ---

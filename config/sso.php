@@ -377,6 +377,9 @@ return [
     | timeout        seconds to wait for SSO on a turn (tool calls fan out)
     | tool_provider  FQCN implementing Contracts\AssistantToolProvider, or
     |                bind the interface in AppServiceProvider instead
+    | guidance_provider  optional, the same way: a FQCN implementing
+    |                Contracts\AssistantGuidanceProvider (what the Assistant
+    |                should know about this app)
     | path           URL prefix for the widget bundle and proxy routes
     | visitor        public website only (ASSISTANT_VISITOR_MODE): the drawer
     |                also renders for guests, who are identified by an
@@ -395,6 +398,7 @@ return [
         'middleware' => ['web', 'auth'],
         'timeout' => (int) env('SSO_ASSISTANT_TIMEOUT', 120),
         'tool_provider' => null,
+        'guidance_provider' => null,
         'path' => '/assistant',
         'visitor' => (bool) env('ASSISTANT_VISITOR_MODE', false),
     ],

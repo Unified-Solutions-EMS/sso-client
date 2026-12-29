@@ -5,16 +5,12 @@ namespace Unified\SsoClient\Assistant\Http;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
-use Illuminate\Support\Facades\Log;
 use Unified\SsoClient\Assistant\AssistantActor;
 use Unified\SsoClient\Assistant\AssistantActorResolver;
 use Unified\SsoClient\Assistant\AssistantTool;
-use Unified\SsoClient\Assistant\AssistantToolResult;
+use Unified\SsoClient\Assistant\AssistantToolRunner;
 use Unified\SsoClient\Assistant\AssistantVisitor;
-use Unified\SsoClient\Assistant\HiddenAssistantTool;
 use Unified\SsoClient\Assistant\NotAMemberException;
-use Unified\SsoClient\Assistant\VisitorAssistantTool;
-use Unified\SsoClient\Contracts\AssistantToolProvider;
 
 /**
  * SSO's view of this app's assistant tools. Both routes run behind
@@ -25,7 +21,7 @@ use Unified\SsoClient\Contracts\AssistantToolProvider;
  */
 class AssistantToolsController extends Controller
 {
-    public function __construct(private AssistantActorResolver $resolver) {}
+    public function __construct(private AssistantActorResolver $resolver, private AssistantToolRunner $runner) {}
 
     public function index(Request $request): JsonResponse
     {
@@ -37,7 +33,7 @@ class AssistantToolsController extends Controller
             'include_hidden' => ['sometimes', 'boolean'],
         ]);
 
-        $provider = $this->provider();
+        $provider = $this->runner->provider();
 
         if ($provider === null) {
             return $this->catalog([]);
@@ -67,32 +63,21 @@ class AssistantToolsController extends Controller
             $this->resolver->prepare($actor, $provider);
         }
 
-        $includeHidden = (bool) ($validated['include_hidden'] ?? false);
-
-        $tools = [];
-
-        foreach ($provider->tools($actor) as $tool) {
-            if ($tool instanceof HiddenAssistantTool && ! $includeHidden) {
-                continue;
-            }
-
-            if ($actor->isVisitor() && ! $tool instanceof VisitorAssistantTool) {
-                continue;
-            }
-
-            $tools[] = [
+        $tools = array_map(
+            fn (AssistantTool $tool): array => [
                 'name' => $tool->name(),
                 'kind' => $tool->kind(),
                 'definition' => $tool->definition(),
-            ];
-        }
+            ],
+            $this->runner->catalog($provider, $actor, (bool) ($validated['include_hidden'] ?? false)),
+        );
 
         return $this->catalog($tools);
     }
 
     public function execute(string $name, ExecuteToolRequest $request): JsonResponse
     {
-        $provider = $this->provider();
+        $provider = $this->runner->provider();
 
         if ($provider === null) {
             return $this->unknownTool();
@@ -124,47 +109,13 @@ class AssistantToolsController extends Controller
             $this->resolver->prepare($actor, $provider);
         }
 
-        $tool = $this->findTool($provider, $actor, $name);
+        $result = $this->runner->run($provider, $actor, $name, $request->args());
 
-        if ($tool === null) {
+        if ($result === null) {
             return $this->unknownTool();
         }
 
-        if ($actor->isVisitor() && ! $tool instanceof VisitorAssistantTool) {
-            return response()->json(AssistantToolResult::failed('Sign in to do that.')->toArray());
-        }
-
-        try {
-            $result = $tool->execute($request->args(), $actor);
-        } catch (\Throwable $e) {
-            Log::error('assistant tool failed', [
-                'app' => config('sso.app_slug'),
-                'tool' => $name,
-                'sso_company_id' => $actor->ssoCompanyId,
-                'visitor' => $actor->isVisitor(),
-                'error' => $e->getMessage(),
-            ]);
-
-            $result = AssistantToolResult::failed('That did not go through. Try again in a minute.');
-        }
-
         return response()->json($result->toArray());
-    }
-
-    private function findTool(AssistantToolProvider $provider, AssistantActor $actor, string $name): ?AssistantTool
-    {
-        foreach ($provider->tools($actor) as $tool) {
-            if ($tool->name() === $name) {
-                return $tool;
-            }
-        }
-
-        return null;
-    }
-
-    private function provider(): ?AssistantToolProvider
-    {
-        return app()->bound(AssistantToolProvider::class) ? app(AssistantToolProvider::class) : null;
     }
 
     /**

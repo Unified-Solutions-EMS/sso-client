@@ -1,8 +1,8 @@
 # Unified Assistant: proxy and tools
 
-Moved verbatim from this repo's `CLAUDE.md` on 2026-11-30. Covers: The same-origin `/assistant/*` proxy, the tool contract apps implement for SSO (`AssistantToolProvider`, `AssistantTool`, results, hidden tools, actor preparation, visitor actors), the wording rules, tests, and the per-app install sweep.
+Moved verbatim from this repo's `CLAUDE.md` on 2026-11-30. Covers: The same-origin `/assistant/*` proxy, the tool contract apps implement for SSO (`AssistantToolProvider`, `AssistantTool`, results, hidden tools, actor preparation, visitor actors), the same tools as a standard agent server (MCP), the wording rules, tests, and the per-app install sweep.
 
-Read when your task touches: `src/Assistant/**`, `AssistantToolProvider`, `AssistantTool`, `AssistantToolResult`, `HiddenAssistantTool`, `VisitorAssistantTool`, `AssistantActorResolver`, `/api/internal/assistant/tools*`, `/assistant/*` proxy routes, writing a tool, assistant wording, `tests/Feature/Assistant/*`.
+Read when your task touches: `src/Assistant/**`, `AssistantToolProvider`, `AssistantTool`, `AssistantToolResult`, `HiddenAssistantTool`, `VisitorAssistantTool`, `AssistantActorResolver`, `/api/internal/assistant/tools*`, `/api/internal/assistant/mcp`, `src/Assistant/Mcp/**`, `AssistantPass`, `AssistantGuidanceProvider`, `/assistant/*` proxy routes, writing a tool, assistant wording, `tests/Feature/Assistant/*`.
 
 ---
 
@@ -105,6 +105,51 @@ Read when your task touches: `src/Assistant/**`, `AssistantToolProvider`, `Assis
      - **Never log `args`** (may carry PHI). The wire format: ok → `{ok: true, content, summary, undo}`;
        confirm → `{ok: false, needs_confirmation: true, question, content}`; failed → `{ok: false, message}`;
        unknown tool / not a member → 404 `{ok: false, message}`; malformed body → 422.
+  4. **The same tools as a standard agent server (MCP, DEV-932, 2026-12-29).** `POST /api/internal/assistant/mcp`
+     (name `sso.assistant.mcp`, code `src/Assistant/Mcp/*`), registered by the package: **apps add nothing**.
+     It runs side by side with the two tool routes until SSO switches over; they are unchanged. Both go
+     through `AssistantToolRunner` and `AssistantActorResolver`, so the list, the actor preparation, the
+     membership check and hidden tools cannot drift apart.
+     - **Who may call it.** SSO only: `CORE_APP_API_KEY` (`ValidateCoreApiKey`) **and** SSO's pass in the
+       `X-Unified-Assistant-Pass` header (`RequireAssistantPass`). SSO issues one per request:
+       `AssistantPass::forMember($appSlug, $ssoUserId, $ssoCompanyId, $impersonating, $undoReplay)->issue()`
+       or `::forVisitor($appSlug, $visitorId)->issue()`. `$appSlug` is the receiving app's `sso.app_slug`; any
+       other app refuses it. It is accepted for 2 minutes (plus 30 s of clock difference) and signed with a
+       key derived from `CORE_APP_API_KEY`, so there is no new secret; a pass signed with
+       `CORE_APP_API_KEY_PREVIOUS` is read during a rotation. Within its life it can be used again (list, then
+       call). Every app holds the core key, so the pass guards against mix-ups and stale or altered
+       identity, not against another app's server that has been taken over.
+     - **Identity comes from the pass alone.** Nothing in the body or a tool's arguments says who is acting,
+       whether staff are impersonating or whether a call is an undo replay. No pass, a bad one or an
+       `Origin` header (a browser) → 403 + `SecurityEvents::warning('assistant.pass_refused', ['reason' => …])`
+       (`missing`, `malformed`, `bad_signature`, `other_app`, `expired`, `from_browser`). Not a member → 403 +
+       `assistant.tool_denied`, as on the tool routes. Not provisioned → an empty list; a call → 403.
+     - **Listing.** `tools/list` gives `name`, `description`, `inputSchema` (the tool's `parameters`, with
+       empty `properties` written as `{}`) and `annotations.readOnlyHint` (`true` for `READ`, `false` for
+       `WRITE`). Hidden tools are never listed and there is no `include_hidden` here.
+     - **Results.** `structuredContent` (and the same JSON as text in `content`) is `AssistantToolResult::toArray()`
+       **without `undo`**. The undo is in `_meta["io.unified-solutions/undo"]`: it names a hidden tool and
+       internal ids, and clients show the other two to the model. `isError` is true only for `failed()`; a
+       confirm question is `ok: false, needs_confirmation: true` with `isError: false`. An unknown tool is a
+       JSON-RPC error (`-32602`).
+     - **Guidance (optional).** Bind `Contracts\AssistantGuidanceProvider` (or name it in
+       `sso.assistant.guidance_provider`): `instructions($actor)` is a few lines about the app, sent with
+       `server/discover` / `initialize`; `guides($actor)` is a list of `AssistantGuide(slug, title,
+       description, text)`, listed by `resources/list` and loaded one at a time with `resources/read`
+       (`guide://{app_slug}/{slug}`, Markdown). Give `text` as a closure and it is built only when loaded.
+       The description is all the model sees until then, so say when to load it.
+
+       ```php
+       $this->app->bind(AssistantGuidanceProvider::class, \App\Assistant\CrewGuidance::class);
+       ```
+     - **Protocol.** Streamable HTTP, one JSON answer per POST, no sessions and no event streams. Versions
+       `2026-07-28` (version and capabilities on every request, mirrored in the `MCP-Protocol-Version`,
+       `Mcp-Method` and `Mcp-Name` headers) and `2025-11-25` / `2025-06-18` (opening with `initialize`).
+       Lists say `ttlMs: 0, cacheScope: private`, so a cache must be per person.
+     - **Why not `laravel/mcp`.** Its current versions (1.2 and up) need Laravel 12.41; Laravel 11 stops at
+       1.1.2, and the `laravel/boost` versions locked in several apps pin it to 0.3 to 0.6, so requiring it
+       here would block `composer update` there. The package speaks the few methods it needs itself and adds
+       no dependency. SSO may use `laravel/mcp`'s client to call it (checked with 1.4 against Laravel 11).
   - **Wording (rendered UI, binding, DEV_GUIDELINES §2d):** the feature is **Assistant**; never "chat",
     "bot", "AI", "support" (the address support@unified-solutions.io is fine; the Halligan tag below is the one
     exception). There is no "Help" any more.
@@ -119,7 +164,7 @@ Read when your task touches: `src/Assistant/**`, `AssistantToolProvider`, `Assis
   - **Tests:** `tests/Feature/Assistant/*` with `tests/Fixtures/FakeAssistantToolProvider.php` (catalog +
     execute auth/membership/hidden/confirm/failed/exception, proxy stamping from the session never the
     body, 204 cases, pass-through, 502, multipart upload, widget headers, component hidden when disabled /
-    signed out). An app's own test: bind its provider, seed a member, hit both routes with the core key.
+    signed out); `AssistantMcpEndpointTest` covers the agent server and its pass. An app's own test: bind its provider, seed a member, hit both routes with the core key.
   - **Install sweep per app:** `composer update unified/sso-client --prefer-dist`; add
     `<x-unified-assistant />` (and remove any `<x-intercom-widget />`); confirm `SSO_APP_SLUG` and
     `CORE_APP_API_KEY`; nothing else. Tools are optional and come later per app.
